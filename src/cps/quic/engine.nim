@@ -1,6 +1,6 @@
 ## QUIC engine wrapper API for runtime-facing lifecycle management.
 
-import ../runtime
+import cps/runtime
 import ./connection
 import ./endpoint
 

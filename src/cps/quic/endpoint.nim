@@ -2,9 +2,9 @@
 
 import std/[tables, strutils, times, os]
 import std/openssl
-import ../runtime
-import ../transform
-import ../eventloop
+import cps/runtime
+import cps/transform
+import cps/eventloop
 import ./types
 import ./packet
 import ./token
@@ -17,7 +17,7 @@ import ./handshake
 import ./secure_random
 when defined(useBoringSSL):
   import ./tlsquic
-  import ../tls/boringssl_compat
+  import cps/tls/boringssl_compat
 
 type
   QuicVersion* = enum

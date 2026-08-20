@@ -2,7 +2,7 @@
 
 import std/openssl
 when defined(useBoringSSL):
-  import ../tls/boringssl_compat
+  import cps/tls/boringssl_compat
 
 const
   GcmTagLen* = 16

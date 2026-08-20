@@ -5,7 +5,7 @@ when not defined(useBoringSSL):
 
 import std/openssl
 import ./types
-import ../tls/boringssl_compat
+import cps/tls/boringssl_compat
 
 type
   SslEncryptionLevel* {.size: sizeof(cint).} = enum

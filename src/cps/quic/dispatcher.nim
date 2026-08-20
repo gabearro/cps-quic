@@ -2,9 +2,9 @@
 
 import std/[tables, strutils, os]
 import std/nativesockets
-import ../private/platform
-import ../runtime
-import ../io/udp
+import cps/private/platform
+import cps/runtime
+import cps/io/udp
 
 type
   QuicConnectionDirectory* = ref object
