@@ -72,22 +72,14 @@ proc lookupByPath*(dir: QuicConnectionDirectory, address: string, port: int): st
     return dir.byPath[key]
   ""
 
-proc bytesToString(data: openArray[byte]): string =
-  result = newString(data.len)
-  for i in 0 ..< data.len:
-    result[i] = char(data[i])
-
-proc stringToBytes(s: string): seq[byte] =
-  result = newSeq[byte](s.len)
-  for i in 0 ..< s.len:
-    result[i] = byte(ord(s[i]) and 0xFF)
-
 proc newQuicDispatcher*(bindHost: string,
                         bindPort: int,
                         onDatagram: QuicDatagramHandler,
                         maxDatagramSize: int = 2048,
-                        domain: Domain = AF_INET): QuicDispatcher =
+                        domain: Domain = AF_INET,
+                        socketBufferSize: int = 1024 * 1024): QuicDispatcher =
   let sock = newUdpSocket(domain)
+  sock.setBufferSizes(socketBufferSize, socketBufferSize)
   sock.bindAddr(bindHost, bindPort)
   QuicDispatcher(
     socket: sock,
@@ -100,15 +92,19 @@ proc start*(d: QuicDispatcher) =
   if d.running:
     return
   d.running = true
-  d.socket.onRecv(d.maxDatagramSize, proc(data: string, srcAddr: Sockaddr_storage, addrLen: SockLen) =
+  let debugEnabled = existsEnv("CPS_QUIC_DEBUG")
+  d.socket.onRecvBorrowed(d.maxDatagramSize, proc(data: openArray[byte], srcAddr: Sockaddr_storage, addrLen: SockLen) =
     if not d.running:
       return
     if d.onDatagram.isNil:
       return
-    var raw = RawDatagram(data: data, srcAddr: srcAddr, addrLen: addrLen)
-    let (host, port) = parseSenderAddress(raw)
-    let fut = d.onDatagram(stringToBytes(data), host, port)
-    if existsEnv("CPS_QUIC_DEBUG") and not fut.isNil:
+    let (host, port) = extractEndpoint(
+      cast[ptr SockAddr](unsafeAddr srcAddr), addrLen)
+    var packet = newSeqUninit[byte](data.len)
+    if data.len > 0:
+      copyMem(addr packet[0], unsafeAddr data[0], data.len)
+    let fut = d.onDatagram(packet, host, port)
+    if debugEnabled and not fut.isNil:
       fut.addCallback(proc() =
         if fut.hasError():
           let err = fut.getError()
@@ -130,5 +126,12 @@ proc stop*(d: QuicDispatcher, closeSocket: bool = false) =
   if closeSocket and not d.socket.closed:
     d.socket.close()
 
-proc sendDatagram*(d: QuicDispatcher, data: openArray[byte], address: string, port: int): CpsVoidFuture =
-  d.socket.sendTo(bytesToString(data), address, port)
+proc sendDatagram*(d: QuicDispatcher, data: seq[byte], address: string,
+                   port: int): CpsVoidFuture =
+  d.socket.sendToAddrBytes(data, address, port)
+
+proc trySendDatagram*(d: QuicDispatcher, data: openArray[byte], address: string,
+                      port: int): bool {.inline.} =
+  ## Avoid future/closure allocation for the normal writable-socket case.
+  ## `false` lets the caller retain ownership and use async retry on EAGAIN.
+  d.socket.trySendToAddrBytes(data, address, port)

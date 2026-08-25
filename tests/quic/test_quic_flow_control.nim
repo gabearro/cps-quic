@@ -1,6 +1,7 @@
 ## QUIC flow control behavior tests.
 
 import cps/quic
+import std/tables
 
 proc mkPayload(n: int): seq[byte] =
   result = newSeq[byte](n)
@@ -216,6 +217,123 @@ block testMaxStreamsRejectsOversizedValue:
   doAssert conn.state == qcsDraining
   doAssert conn.closeErrorCode == 0x07'u64
   echo "PASS: QUIC MAX_STREAMS rejects values above 2^60-1"
+
+block testMaxStreamsExtendsPeerCredit:
+  let conn = newQuicConnection(qcrClient, @[0x63'u8], @[0x64'u8], "127.0.0.1", 4433)
+  conn.peerTransportParameters.initialMaxStreamsBidi = 1'u64
+  discard conn.openLocalBidiStream()
+
+  conn.applyReceivedFrame(QuicFrame(
+    kind: qfkMaxStreams,
+    maxStreamsBidi: true,
+    maxStreams: 2'u64
+  ))
+  doAssert conn.peerTransportParameters.initialMaxStreamsBidi == 2'u64
+  discard conn.openLocalBidiStream()
+  echo "PASS: QUIC MAX_STREAMS extends peer-advertised local stream credit"
+
+block testClosedPeerStreamReplenishesCredit:
+  let conn = newQuicConnection(qcrServer, @[0x65'u8], @[0x66'u8], "127.0.0.1", 4433)
+  conn.configureReceiveStreamLimits(1'u64, 1'u64)
+  let stream = conn.getOrCreateStream(0'u64)
+  stream.recvState = qrsDataRecvd
+  stream.appendSendData(@[0x41'u8])
+  stream.markFinPlanned()
+  let response = stream.nextSendChunk(16)
+  doAssert response.fin
+  stream.markSendAcked(response.offset + uint64(response.payload.len))
+  conn.maybeRetirePeerStream(stream.id)
+
+  doAssert stream.id notin conn.streams
+  doAssert conn.localTransportParameters.initialMaxStreamsBidi == 2'u64
+  doAssert conn.pendingControlFrames.len == 1
+  doAssert conn.pendingControlFrames[0].kind == qfkMaxStreams
+  doAssert conn.pendingControlFrames[0].maxStreamsBidi
+  doAssert conn.pendingControlFrames[0].maxStreams == 2'u64
+  discard conn.getOrCreateStream(4'u64)
+  echo "PASS: closed peer stream retires and replenishes concurrent credit"
+
+block testPeerStreamCreditUpdatesAreBatched:
+  let conn = newQuicConnection(qcrServer, @[0x6D'u8], @[0x6E'u8], "127.0.0.1", 4433)
+  conn.configureReceiveStreamLimits(100'u64, 100'u64)
+  for streamIndex in 0'u64 ..< 31'u64:
+    let stream = conn.getOrCreateStream(streamIndex shl 2)
+    stream.recvState = qrsDataRecvd
+    stream.sendState = qssDataRecvd
+    conn.maybeRetirePeerStream(stream.id)
+  doAssert conn.pendingControlFrames.len == 0,
+    "large stream windows should amortize MAX_STREAMS updates"
+
+  let stream = conn.getOrCreateStream(31'u64 shl 2)
+  stream.recvState = qrsDataRecvd
+  stream.sendState = qssDataRecvd
+  conn.maybeRetirePeerStream(stream.id)
+  doAssert conn.pendingControlFrames.len == 1
+  doAssert conn.pendingControlFrames[0].kind == qfkMaxStreams
+  doAssert conn.pendingControlFrames[0].maxStreams == 132'u64
+  echo "PASS: peer stream credit updates are batched without shrinking the window"
+
+block testConsumedPeerStreamReplenishesConnectionCredit:
+  let conn = newQuicConnection(qcrServer, @[0x67'u8], @[0x68'u8], "127.0.0.1", 4433)
+  conn.localTransportParameters.initialMaxData = 100'u64
+  conn.configureReceiveDataWindow(100'u64)
+  let payload = mkPayload(60)
+  conn.applyReceivedFrame(QuicFrame(
+    kind: qfkStream,
+    streamId: 0'u64,
+    streamOffset: 0'u64,
+    streamFin: true,
+    streamData: payload
+  ))
+  doAssert conn.state != qcsDraining
+  let stream = conn.streams[0'u64]
+  discard stream.popRecvData(60)
+  stream.sendState = qssDataRecvd
+  conn.maybeRetirePeerStream(0'u64)
+
+  doAssert conn.recvDataConsumed == 60'u64
+  doAssert conn.recvDataLimit == 160'u64
+  var foundMaxData = false
+  for frame in conn.pendingControlFrames:
+    if frame.kind == qfkMaxData:
+      foundMaxData = frame.maxData == 160'u64
+  doAssert foundMaxData, "retiring consumed stream must advertise rolling MAX_DATA credit"
+
+  conn.applyReceivedFrame(QuicFrame(
+    kind: qfkStream,
+    streamId: 4'u64,
+    streamOffset: 0'u64,
+    streamFin: true,
+    streamData: payload
+  ))
+  doAssert conn.state != qcsDraining,
+    "replenished connection credit must permit later peer streams"
+  doAssert conn.recvDataUsed == 120'u64
+  echo "PASS: consumed peer streams replenish connection receive credit"
+
+block testFlowCreditsCanPiggybackWithoutDrainingOtherControl:
+  let conn = newQuicConnection(qcrServer, @[0x69'u8], @[0x6A'u8], "127.0.0.1", 4433)
+  conn.pendingControlFrames.add QuicFrame(kind: qfkPing)
+  conn.pendingControlFrames.add QuicFrame(kind: qfkMaxData, maxData: 4096'u64)
+  conn.pendingControlFrames.add QuicFrame(
+    kind: qfkMaxStreams,
+    maxStreamsBidi: true,
+    maxStreams: 32'u64
+  )
+
+  let batch = conn.takePiggybackControlFrames()
+  doAssert batch.count == 2
+  var foundMaxData = false
+  var foundMaxStreams = false
+  for i in 0 ..< batch.count:
+    foundMaxData = foundMaxData or batch.frames[i].kind == qfkMaxData
+    foundMaxStreams = foundMaxStreams or batch.frames[i].kind == qfkMaxStreams
+  doAssert foundMaxData and foundMaxStreams
+  doAssert conn.pendingControlFrames.len == 1
+  doAssert conn.pendingControlFrames[0].kind == qfkPing,
+    "piggybacking flow credit must preserve unrelated control frames"
+
+  echo "PASS: flow-control credit piggybacks without draining other control"
 
 block testResetStreamDirectionAndFinalSizeValidation:
   let conn = newQuicConnection(qcrClient, @[0x71'u8], @[0x72'u8], "127.0.0.1", 4433)

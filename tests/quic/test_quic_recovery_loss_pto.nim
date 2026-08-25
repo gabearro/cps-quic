@@ -23,9 +23,12 @@ block testRecoverySignals:
   doAssert r.congestionWindow <= initialCwnd
 
   let pto1 = r.currentPtoMicros()
+  let ptoWithAckDelay = r.currentPtoMicros(25_000)
+  doAssert ptoWithAckDelay == pto1 + 25_000
   r.onPtoExpired()
   let pto2 = r.currentPtoMicros()
   doAssert pto2 >= pto1
+  doAssert r.currentPtoMicros(25_000) == ptoWithAckDelay * 2
 
   r.onPersistentCongestion()
   doAssert r.congestionWindow >= 2 * r.maxDatagramSize
@@ -116,5 +119,33 @@ block testAckAcknowledgesUnsentPacketRejected:
   doAssert conn.state == qcsDraining
   doAssert conn.closeErrorCode == 0x0A'u64
   echo "PASS: QUIC ACK acknowledging unsent packet numbers is rejected"
+
+block testPtoSendsDoNotExtendIdleLifetime:
+  let conn = newQuicConnection(
+    role = qcrClient,
+    localConnId = @[0x31'u8, 0x32, 0x33, 0x34],
+    peerConnId = @[0x35'u8, 0x36, 0x37, 0x38],
+    peerAddress = "127.0.0.1",
+    peerPort = 4433
+  )
+
+  conn.lastActivityMicros = 1'i64
+  discard conn.encodeUnprotectedPacket(qptShort, @[QuicFrame(kind: qfkPing)])
+  conn.notePacketActuallySent()
+  doAssert conn.lastActivityMicros > 1'i64
+
+  conn.lastActivityMicros = 2'i64
+  discard conn.encodeUnprotectedPacket(qptShort, @[QuicFrame(kind: qfkPing)])
+  conn.notePacketActuallySent()
+  doAssert conn.lastActivityMicros == 2'i64,
+    "repeated ack-eliciting sends without a receive must not reset idle time"
+
+  conn.noteDatagramReceived(1)
+  conn.lastActivityMicros = 3'i64
+  discard conn.encodeUnprotectedPacket(qptShort, @[QuicFrame(kind: qfkPing)])
+  conn.notePacketActuallySent()
+  doAssert conn.lastActivityMicros > 3'i64,
+    "a receive must re-arm one send-side idle-timer reset"
+  echo "PASS: QUIC PTO retransmissions do not extend idle lifetime"
 
 echo "All QUIC recovery tests passed"

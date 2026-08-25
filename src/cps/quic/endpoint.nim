@@ -7,6 +7,7 @@ import cps/transform
 import cps/eventloop
 import ./types
 import ./packet
+import ./varint
 import ./token
 import ./connection
 import ./dispatcher
@@ -93,6 +94,15 @@ type
 const
   QuicHousekeepingIntervalMs = 250
   QuicMinDrainingTimeoutMicros = 1_000_000'i64
+
+proc streamFrameWireLen(frame: QuicFrame): int {.inline.} =
+  ## Exact encoded size for the STREAM frames produced by the send-buffer
+  ## drain. This keeps packed packets below the configured datagram size
+  ## without allocating a temporary encoding for every frame.
+  result = 1 + quicVarIntLen(frame.streamId) +
+    quicVarIntLen(uint64(frame.streamData.len)) + frame.streamData.len
+  if frame.streamOffset > 0:
+    result += quicVarIntLen(frame.streamOffset)
 
 when defined(useBoringSSL):
   const
@@ -269,9 +279,10 @@ proc defaultQuicEndpointConfig*(): QuicEndpointConfig =
     tlsKeyLogCallback: nil
   )
 
-proc emitQlog(ep: QuicEndpoint, event: string) =
+template emitQlog(ep: QuicEndpoint, eventExpr: untyped) =
+  ## Avoid allocating formatted qlog strings when logging is disabled.
   if not ep.config.qlogSink.isNil:
-    ep.config.qlogSink(event)
+    ep.config.qlogSink(eventExpr)
 
 proc toWireVersion(v: QuicVersion): uint32 {.inline.} =
   case v
@@ -420,11 +431,14 @@ proc configureConnection(ep: QuicEndpoint, conn: QuicConnection) =
   conn.localTransportParameters.maxDatagramFrameSize =
     if ep.config.quicEnableDatagram: uint64(max(0, ep.config.quicMaxDatagramFrameSize)) else: 0'u64
   conn.localTransportParameters.initialMaxData = ep.config.quicInitialMaxData
+  conn.configureReceiveDataWindow(ep.config.quicInitialMaxData)
   conn.localTransportParameters.initialMaxStreamDataBidiLocal = ep.config.quicInitialMaxStreamDataBidiLocal
   conn.localTransportParameters.initialMaxStreamDataBidiRemote = ep.config.quicInitialMaxStreamDataBidiRemote
   conn.localTransportParameters.initialMaxStreamDataUni = ep.config.quicInitialMaxStreamDataUni
-  conn.localTransportParameters.initialMaxStreamsBidi = ep.config.quicInitialMaxStreamsBidi
-  conn.localTransportParameters.initialMaxStreamsUni = ep.config.quicInitialMaxStreamsUni
+  conn.configureReceiveStreamLimits(
+    ep.config.quicInitialMaxStreamsBidi,
+    ep.config.quicInitialMaxStreamsUni
+  )
   conn.localTransportParameters.initialSourceConnectionId = conn.localConnId
   if conn.role == qcrServer:
     conn.localTransportParameters.originalDestinationConnectionId = conn.initialSecretConnId
@@ -769,7 +783,8 @@ proc flushConnectionPackets(ep: QuicEndpoint,
         inc payloadIdx
       break
 
-    await ep.dispatcher.sendDatagram(payload, sendHost, sendPort)
+    if not ep.dispatcher.trySendDatagram(payload, sendHost, sendPort):
+      await ep.dispatcher.sendDatagram(payload, sendHost, sendPort)
     conn.notePacketActuallySent()
     conn.bytesSent += uint64(payload.len)
     inc conn.datagramsSent
@@ -825,13 +840,17 @@ proc queueAckAndControl(ep: QuicEndpoint,
     ep.emitQlog("packet-send-skipped missing keys type=" & $typ)
     return
 
-  let acks = conn.consumePendingAcks(space)
+  let acks = conn.consumeStandaloneAcks(
+    space,
+    int64(epochTime() * 1_000_000.0)
+  )
   if acks.len > 0:
     let ack = buildAckFrame(acks)
     if existsEnv("CPS_QUIC_DEBUG"):
       ep.emitQlog("send-packet reason=ack type=" & $typ &
         " count=" & $acks.len)
-    let bytes = conn.encodeProtectedPacket(typ, @[ack])
+    let ackFrames = [ack]
+    let bytes = conn.encodeProtectedPacket(typ, ackFrames)
     if conn.outgoingDatagrams.len > 0:
       conn.queueDatagramForSendFront(bytes)
     else:
@@ -856,7 +875,8 @@ proc queueAckAndControl(ep: QuicEndpoint,
       ep.emitQlog("send-packet reason=crypto type=" & $typ &
         " off=" & $cf.cryptoOffset &
         " len=" & $cf.cryptoData.len)
-    let bytes = conn.encodeProtectedPacket(typ, @[cf])
+    let cryptoPacketFrames = [cf]
+    let bytes = conn.encodeProtectedPacket(typ, cryptoPacketFrames)
     conn.queueDatagramForSend(bytes)
     inc cryptoIdx
 
@@ -886,16 +906,36 @@ proc queueAckAndControl(ep: QuicEndpoint,
       let bytes = conn.encodeProtectedPacket(typ, sendControl)
       conn.queueDatagramForSend(bytes)
 
-  if typ == qptShort:
+  if typ == qptShort and not conn.streamSendBatchActive():
     let streamFrames = conn.drainSendStreamFrames(
       maxFrameData = max(1, ep.config.quicMaxDatagramFrameSize - 64),
       maxFrames = 256
     )
-    for sf in streamFrames:
+    var packetFrameStart = 0
+    var packetFrameBytes = 0
+    # Reserve enough room for the short header, packet number, and AEAD tag.
+    let packetFrameBudget = max(1, ep.config.quicMaxDatagramFrameSize - 48)
+    for frameIdx, sf in streamFrames:
       if existsEnv("CPS_QUIC_DEBUG"):
         ep.emitQlog("send-short reason=queued-stream sid=" & $sf.streamId &
           " len=" & $sf.streamData.len & " fin=" & $sf.streamFin)
-      let bytes = conn.encodeProtectedPacket(typ, @[sf])
+      let frameBytes = streamFrameWireLen(sf)
+      if frameIdx > packetFrameStart and
+          (frameIdx - packetFrameStart == 32 or
+           packetFrameBytes + frameBytes > packetFrameBudget):
+        let bytes = conn.encodeProtectedPacket(
+          typ,
+          streamFrames.toOpenArray(packetFrameStart, frameIdx - 1)
+        )
+        conn.queueDatagramForSend(bytes)
+        packetFrameStart = frameIdx
+        packetFrameBytes = 0
+      packetFrameBytes += frameBytes
+    if packetFrameStart < streamFrames.len:
+      let bytes = conn.encodeProtectedPacket(
+        typ,
+        streamFrames.toOpenArray(packetFrameStart, streamFrames.high)
+      )
       conn.queueDatagramForSend(bytes)
 
   await ep.flushConnectionPackets(conn, targetAddress = targetAddress, targetPort = targetPort)
@@ -956,6 +996,47 @@ proc flushPendingControl*(ep: QuicEndpoint,
     await ep.queueAckAndControl(conn, qpnsHandshake, targetAddress = p.peerAddress, targetPort = p.peerPort)
   elif conn.canEncodePacketType(qptInitial):
     await ep.queueAckAndControl(conn, qpnsInitial, targetAddress = p.peerAddress, targetPort = p.peerPort)
+
+proc scheduleDelayedAck(ep: QuicEndpoint, conn: QuicConnection)
+
+proc flushDelayedAck(ep: QuicEndpoint,
+                     conn: QuicConnection): CpsVoidFuture {.cps.} =
+  if ep.isNil or conn.isNil or not ep.running or
+      conn.state in {qcsClosed, qcsDraining}:
+    return
+  let pathInfo = conn.pathManager.activePath()
+  await ep.queueAckAndControl(
+    conn,
+    qpnsApplication,
+    targetAddress = pathInfo.peerAddress,
+    targetPort = pathInfo.peerPort
+  )
+  ep.scheduleDelayedAck(conn)
+
+proc scheduleDelayedAck(ep: QuicEndpoint, conn: QuicConnection) =
+  if ep.isNil or conn.isNil or not ep.running or conn.delayedAckTimerArmed:
+    return
+  let waitMs = conn.delayedAckWaitMs(int64(epochTime() * 1_000_000.0))
+  if waitMs < 0:
+    return
+  conn.delayedAckTimerArmed = true
+  let loop = getEventLoop()
+  discard loop.registerTimer(max(1, waitMs), proc() =
+    conn.delayedAckTimerArmed = false
+    if not ep.running:
+      return
+    let ackFut = ep.flushDelayedAck(conn)
+    if not ackFut.isNil:
+      ackFut.addCallback(proc() =
+        if ackFut.hasError():
+          let err = ackFut.getError()
+          if err.isNil:
+            ep.emitQlog("delayed-ack-error unknown")
+          else:
+            ep.emitQlog("delayed-ack-error reason=" & err.msg)
+      )
+      discard ackFut
+  )
 
 proc maybeSendVersionNegotiation(ep: QuicEndpoint,
                                  hdr: QuicPacketHeader,
@@ -1324,6 +1405,20 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
     elif f.kind == qfkDatagram and not ep.onDatagram.isNil:
       await ep.onDatagram(conn, f.datagramData)
 
+  # Let synchronous stream responses share their packet with the pending ACK.
+  # If the callback does not send anything, queueAckAndControl below preserves
+  # the standalone ACK behavior.
+  if sawStream and not ep.onStreamReadable.isNil:
+    conn.beginStreamSendBatch()
+    try:
+      for f in packet.frames:
+        if f.kind == qfkStream:
+          await ep.onStreamReadable(conn, f.streamId)
+    except CatchableError:
+      conn.endStreamSendBatch()
+      raise
+    conn.endStreamSendBatch()
+
   await ep.queueAckAndControl(conn, space, targetAddress = host, targetPort = port)
   let ptoSpaces = conn.ptoExpiredSpaces(int64(epochTime() * 1_000_000.0))
   for ptoSpace in ptoSpaces:
@@ -1333,13 +1428,20 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
   # TLS-driven state changes can queue CRYPTO in a different packet number space
   # (notably Initial -> Handshake on the server flight). Flush all spaces so
   # Handshake packets are emitted promptly instead of stalling on Initial ACKs.
-  let allSpaces = [qpnsInitial, qpnsHandshake, qpnsApplication]
-  var flushSpaceIdx = 0
-  while flushSpaceIdx < allSpaces.len:
-    let flushSpace = allSpaces[flushSpaceIdx]
-    if flushSpace != space:
-      await ep.queueAckAndControl(conn, flushSpace, targetAddress = host, targetPort = port)
-    inc flushSpaceIdx
+  # TLS can produce CRYPTO for a different encryption level while the
+  # handshake advances. Once 1-RTT is active, an application packet cannot
+  # create new Initial/Handshake work, so avoid scheduling two empty CPS
+  # queue/flush coroutines for every steady-state datagram.
+  if conn.state != qcsActive or space != qpnsApplication:
+    let allSpaces = [qpnsInitial, qpnsHandshake, qpnsApplication]
+    var flushSpaceIdx = 0
+    while flushSpaceIdx < allSpaces.len:
+      let flushSpace = allSpaces[flushSpaceIdx]
+      if flushSpace != space:
+        await ep.queueAckAndControl(conn, flushSpace, targetAddress = host, targetPort = port)
+      inc flushSpaceIdx
+
+  ep.scheduleDelayedAck(conn)
 
   if not ep.onHandshakeState.isNil:
     let hsChanged = prevHs != conn.handshakeState
@@ -1355,11 +1457,6 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
     if conn.localConnId.len > 0:
       ep.directory.updatePath(makeCidKey(conn.localConnId), pathInfo.peerAddress, pathInfo.peerPort)
     await ep.onPathValidated(conn, pathInfo.peerAddress, pathInfo.peerPort)
-
-  if sawStream and not ep.onStreamReadable.isNil:
-    for f in packet.frames:
-      if f.kind == qfkStream:
-        await ep.onStreamReadable(conn, f.streamId)
 
   if (conn.state == qcsClosed or conn.state == qcsDraining) and
       prevConnState != conn.state and
@@ -1452,11 +1549,12 @@ proc start*(ep: QuicEndpoint) =
   if ep.running:
     return
   ep.running = true
+  let debugEnabled = existsEnv("CPS_QUIC_DEBUG")
   ep.dispatcher = newQuicDispatcher(
     ep.bindHost,
     ep.bindPort,
     onDatagram = proc(data: seq[byte], host: string, port: int): CpsVoidFuture {.closure.} =
-      if existsEnv("CPS_QUIC_DEBUG"):
+      if debugEnabled:
         ep.emitQlog("datagram-recv bytes=" & $data.len & " peer=" & host & ":" & $port)
       handleDatagram(ep, data, host, port),
     maxDatagramSize = max(2048, ep.config.quicMaxDatagramFrameSize + 256)
@@ -1571,7 +1669,11 @@ proc sendStreamData*(ep: QuicEndpoint,
   if fin:
     streamObj.markFinPlanned()
 
+  if conn.streamSendBatchActive():
+    return
+
   let maxChunk = max(1, ep.config.quicMaxDatagramFrameSize - 64)
+  var firstChunk = true
   while true:
     let chunk = streamObj.nextSendChunk(maxChunk)
     if chunk.payload.len == 0 and not chunk.fin:
@@ -1586,7 +1688,30 @@ proc sendStreamData*(ep: QuicEndpoint,
     if existsEnv("CPS_QUIC_DEBUG"):
       ep.emitQlog("send-short reason=api-stream sid=" & $streamId &
         " len=" & $chunk.payload.len & " fin=" & $chunk.fin)
-    let bytes = conn.encodeProtectedPacket(qptShort, @[streamFrame])
+    var bytes: seq[byte]
+    if firstChunk:
+      var packetFrames: array[4, QuicFrame]
+      var frameCount = 0
+      let pendingAcks = conn.consumePendingAcks(qpnsApplication)
+      if pendingAcks.len > 0:
+        packetFrames[frameCount] = buildAckFrame(pendingAcks)
+        inc frameCount
+      let control = conn.takePiggybackControlFrames()
+      var controlIdx = 0
+      while controlIdx < control.count:
+        packetFrames[frameCount] = control.frames[controlIdx]
+        inc frameCount
+        inc controlIdx
+      packetFrames[frameCount] = streamFrame
+      inc frameCount
+      bytes = conn.encodeProtectedPacket(
+        qptShort,
+        packetFrames.toOpenArray(0, frameCount - 1)
+      )
+      firstChunk = false
+    else:
+      let continuationStreamFrames = [streamFrame]
+      bytes = conn.encodeProtectedPacket(qptShort, continuationStreamFrames)
     conn.queueDatagramForSend(bytes)
     if chunk.fin:
       break
@@ -1605,6 +1730,7 @@ proc sendDatagram*(ep: QuicEndpoint,
   let dg = QuicFrame(kind: qfkDatagram, datagramData: payload)
   if existsEnv("CPS_QUIC_DEBUG"):
     ep.emitQlog("send-short reason=api-datagram len=" & $payload.len)
-  let bytes = conn.encodeProtectedPacket(qptShort, @[dg])
+  let packetFrames = [dg]
+  let bytes = conn.encodeProtectedPacket(qptShort, packetFrames)
   conn.queueDatagramForSend(bytes)
   await ep.flushConnectionPackets(conn)

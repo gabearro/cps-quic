@@ -34,6 +34,7 @@ type
     sendOffset*: uint64
     sendAckedOffset*: uint64
     recvOffset*: uint64
+    recvHighestOffset*: uint64
     sendFinalSizeKnown*: bool
     sendFinalSize*: uint64
     finalSizeKnown*: bool
@@ -70,6 +71,7 @@ proc newQuicStream*(streamId: uint64,
     sendOffset: 0,
     sendAckedOffset: 0,
     recvOffset: 0,
+    recvHighestOffset: 0,
     sendFinalSizeKnown: false,
     sendFinalSize: 0,
     finalSizeKnown: false,
@@ -159,6 +161,8 @@ proc pushRecvData*(s: QuicStream, offset: uint64, payload: openArray[byte], fin:
       )
   if endOffset > s.recvWindowLimit:
     raise newException(ValueError, "stream flow-control window exceeded")
+  if endOffset > s.recvHighestOffset:
+    s.recvHighestOffset = endOffset
 
   if payload.len > 0:
     if offset < s.recvOffset:

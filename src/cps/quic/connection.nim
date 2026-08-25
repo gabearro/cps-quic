@@ -88,7 +88,13 @@ type
     payloadBytes: int
     ackEliciting: bool
 
+  QuicPiggybackControlBatch* = object
+    ## Small flow-control updates that can share an application-data packet.
+    count*: int
+    frames*: array[2, QuicFrame]
+
   QuicConnection* = ref object
+    packetProtectionContext: QuicPacketProtectionContext
     role*: QuicConnectionRole
     state*: QuicConnectionState
     handshakeState*: QuicHandshakeState
@@ -102,6 +108,17 @@ type
     recovery*: QuicRecoveryState
     pathManager*: QuicPathManager
     streams*: Table[uint64, QuicStream]
+    retiredPeerStreams: Table[uint64, bool]
+    retiredPeerBidiBefore: uint64
+    retiredPeerUniBefore: uint64
+    advertisedMaxStreamsBidi: uint64
+    advertisedMaxStreamsUni: uint64
+    maxStreamsBidiCreditBatch: uint64
+    maxStreamsUniCreditBatch: uint64
+    recvDataLimit*: uint64
+    recvDataUsed*: uint64
+    recvDataConsumed*: uint64
+    recvDataWindow*: uint64
     nextLocalBidiStreamId*: uint64
     nextLocalUniStreamId*: uint64
     sendPacketNumber*: array[3, uint64]
@@ -109,6 +126,8 @@ type
     hasReceivedPacketInSpace*: array[3, bool]
     receivedPacketNumbers: array[3, Table[uint64, bool]]
     pendingAcks*: array[3, seq[uint64]]
+    pendingAckDeadlineMicros: array[3, int64]
+    delayedAckTimerArmed*: bool
     sentPackets*: array[3, Table[uint64, QuicSentPacket]]
     ptoDeadlineMicros*: array[3, int64]
     pendingRetransmitFrames*: array[3, seq[QuicFrame]]
@@ -116,6 +135,7 @@ type
     pendingControlFrames*: seq[QuicFrame]
     outgoingDatagrams*: seq[seq[byte]]
     pendingSendRecords*: seq[QuicPendingSendRecord]
+    streamSendBatchDepth: int
     incomingDatagrams*: seq[seq[byte]]
     incomingDatagramBytesQueued: int
     local0RttEnabled*: bool
@@ -151,6 +171,7 @@ type
     closeErrorCode*: uint64
     closeReason*: string
     lastActivityMicros*: int64
+    ackElicitingSentSinceLastReceive: bool
     drainingSinceMicros*: int64
     tlsKeyLogCallback*: proc(line: string) {.closure.}
     qlogSink*: QuicQlogSink
@@ -158,22 +179,26 @@ type
 
 proc nowMicros(): int64 {.inline.}
 
-proc emitQlog(conn: QuicConnection, event: string,
-              kind: string = "event",
-              packetType: QuicPacketType = qptInitial,
-              packetNumber: uint64 = 0'u64,
-              hasPacket: bool = false) =
-  if not conn.qlogSink.isNil:
-    conn.qlogSink(event)
-  if not conn.qlogEventSink.isNil:
-    conn.qlogEventSink(QuicQlogEvent(
-      timestampMicros: nowMicros(),
-      kind: kind,
-      message: event,
-      packetType: packetType,
-      packetNumber: packetNumber,
-      hasPacket: hasPacket
-    ))
+template emitQlog(conn: QuicConnection, eventExpr: untyped,
+                  logKind: string = "event",
+                  logPacketType: QuicPacketType = qptInitial,
+                  logPacketNumber: uint64 = 0'u64,
+                  logHasPacket: bool = false) =
+  ## Keep qlog message construction entirely out of the data path when both
+  ## sinks are disabled (the production default).
+  if not conn.qlogSink.isNil or not conn.qlogEventSink.isNil:
+    let event = eventExpr
+    if not conn.qlogSink.isNil:
+      conn.qlogSink(event)
+    if not conn.qlogEventSink.isNil:
+      conn.qlogEventSink(QuicQlogEvent(
+        timestampMicros: nowMicros(),
+        kind: logKind,
+        message: event,
+        packetType: logPacketType,
+        packetNumber: logPacketNumber,
+        hasPacket: logHasPacket
+      ))
 
 proc nowMicros(): int64 {.inline.} =
   int64(epochTime() * 1_000_000.0)
@@ -336,6 +361,7 @@ proc newQuicConnection*(role: QuicConnectionRole,
       elif peerConnId.len > 0: @peerConnId
       else: @[]
   result = QuicConnection(
+    packetProtectionContext: newQuicPacketProtectionContext(),
     role: role,
     state: qcsInitial,
     handshakeState: qhsInitial,
@@ -349,6 +375,19 @@ proc newQuicConnection*(role: QuicConnectionRole,
     recovery: initRecoveryState(),
     pathManager: initPathManager(peerAddress, peerPort, validated = role == qcrClient),
     streams: initTable[uint64, QuicStream](),
+    retiredPeerStreams: initTable[uint64, bool](),
+    retiredPeerBidiBefore: 0'u64,
+    retiredPeerUniBefore: 0'u64,
+    advertisedMaxStreamsBidi: defaultTransportParameters().initialMaxStreamsBidi,
+    advertisedMaxStreamsUni: defaultTransportParameters().initialMaxStreamsUni,
+    maxStreamsBidiCreditBatch: max(1'u64,
+      min(32'u64, defaultTransportParameters().initialMaxStreamsBidi div 2'u64)),
+    maxStreamsUniCreditBatch: max(1'u64,
+      min(32'u64, defaultTransportParameters().initialMaxStreamsUni div 2'u64)),
+    recvDataLimit: defaultTransportParameters().initialMaxData,
+    recvDataUsed: 0'u64,
+    recvDataConsumed: 0'u64,
+    recvDataWindow: defaultTransportParameters().initialMaxData,
     nextLocalBidiStreamId: streamIds.bidi,
     nextLocalUniStreamId: streamIds.uni,
     sendPacketNumber: [0'u64, 0'u64, 0'u64],
@@ -360,6 +399,8 @@ proc newQuicConnection*(role: QuicConnectionRole,
       initTable[uint64, bool]()
     ],
     pendingAcks: [@[], @[], @[]],
+    pendingAckDeadlineMicros: [0'i64, 0'i64, 0'i64],
+    delayedAckTimerArmed: false,
     sentPackets: [
       initTable[uint64, QuicSentPacket](),
       initTable[uint64, QuicSentPacket](),
@@ -410,6 +451,7 @@ proc newQuicConnection*(role: QuicConnectionRole,
     closeErrorCode: 0'u64,
     closeReason: "",
     lastActivityMicros: nowMicros(),
+    ackElicitingSentSinceLastReceive: false,
     drainingSinceMicros: 0'i64,
     tlsKeyLogCallback: tlsKeyLogCallback,
     qlogSink: qlogSink,
@@ -466,6 +508,7 @@ proc onRetryReceived*(conn: QuicConnection,
   conn.hasReceivedPacketInSpace[i] = false
   conn.receivedPacketNumbers[i].clear()
   conn.pendingAcks[i] = @[]
+  conn.pendingAckDeadlineMicros[i] = 0'i64
   conn.sentPackets[i].clear()
   conn.ptoDeadlineMicros[i] = 0'i64
   conn.pendingRetransmitFrames[i] = @[]
@@ -557,6 +600,145 @@ proc getOrCreateStream*(conn: QuicConnection, streamId: uint64): QuicStream =
   conn.streams[streamId] = s
   s
 
+proc peerStreamLowBits(conn: QuicConnection,
+                       direction: QuicStreamDirection): uint64 {.inline.} =
+  let initiator = if conn.role == qcrServer: 0'u64 else: 1'u64
+  initiator or (if direction == qsdUnidirectional: 2'u64 else: 0'u64)
+
+proc isRetiredPeerStream*(conn: QuicConnection, streamId: uint64): bool {.inline.} =
+  if conn.isLocalInitiatedStream(streamId):
+    return false
+  let streamIndex = streamId shr 2
+  let retiredBefore =
+    if isBidirectionalStream(streamId): conn.retiredPeerBidiBefore
+    else: conn.retiredPeerUniBefore
+  streamIndex < retiredBefore or streamId in conn.retiredPeerStreams
+
+proc queueMaxStreamsCredit(conn: QuicConnection,
+                           direction: QuicStreamDirection,
+                           newLimit: uint64) =
+  let bidi = direction == qsdBidirectional
+  if conn.pendingControlFrames.len > 0:
+    for i in countdown(conn.pendingControlFrames.high, 0):
+      if conn.pendingControlFrames[i].kind == qfkMaxStreams and
+          conn.pendingControlFrames[i].maxStreamsBidi == bidi:
+        conn.pendingControlFrames[i].maxStreams =
+          max(conn.pendingControlFrames[i].maxStreams, newLimit)
+        conn.emitQlog("max-streams-credit coalesced bidi=" & $bidi &
+          " limit=" & $conn.pendingControlFrames[i].maxStreams,
+          logKind = "flow-control")
+        return
+  conn.pendingControlFrames.add QuicFrame(
+    kind: qfkMaxStreams,
+    maxStreamsBidi: bidi,
+    maxStreams: newLimit
+  )
+  conn.emitQlog("max-streams-credit queued bidi=" & $bidi &
+    " limit=" & $newLimit, logKind = "flow-control")
+
+proc configureReceiveDataWindow*(conn: QuicConnection, window: uint64) =
+  ## Configure the connection-level receive window advertised to the peer.
+  ## The transport parameter remains the initial limit; recvDataLimit tracks
+  ## subsequent MAX_DATA updates.
+  conn.recvDataWindow = window
+  conn.recvDataLimit = window
+
+proc configureReceiveStreamLimits*(conn: QuicConnection,
+                                   bidiLimit: uint64,
+                                   uniLimit: uint64) =
+  ## Preserve the configured concurrent-stream window while batching credit
+  ## updates. Tiny windows replenish every stream; larger windows amortize the
+  ## control packet without letting the peer run out of advertised credit.
+  conn.localTransportParameters.initialMaxStreamsBidi = bidiLimit
+  conn.localTransportParameters.initialMaxStreamsUni = uniLimit
+  conn.advertisedMaxStreamsBidi = bidiLimit
+  conn.advertisedMaxStreamsUni = uniLimit
+  conn.maxStreamsBidiCreditBatch = max(1'u64, min(32'u64, bidiLimit div 2'u64))
+  conn.maxStreamsUniCreditBatch = max(1'u64, min(32'u64, uniLimit div 2'u64))
+
+proc queueMaxDataCredit(conn: QuicConnection, newLimit: uint64) =
+  if conn.pendingControlFrames.len > 0:
+    for i in countdown(conn.pendingControlFrames.high, 0):
+      if conn.pendingControlFrames[i].kind == qfkMaxData:
+        conn.pendingControlFrames[i].maxData =
+          max(conn.pendingControlFrames[i].maxData, newLimit)
+        return
+  conn.pendingControlFrames.add QuicFrame(kind: qfkMaxData, maxData: newLimit)
+
+proc maybeReplenishReceiveDataCredit(conn: QuicConnection) =
+  if conn.recvDataWindow == 0'u64:
+    return
+  let remaining =
+    if conn.recvDataLimit > conn.recvDataConsumed:
+      conn.recvDataLimit - conn.recvDataConsumed
+    else:
+      0'u64
+  if remaining > conn.recvDataWindow div 2'u64:
+    return
+  if high(uint64) - conn.recvDataConsumed < conn.recvDataWindow:
+    return
+  let newLimit = conn.recvDataConsumed + conn.recvDataWindow
+  if newLimit > conn.recvDataLimit:
+    conn.recvDataLimit = newLimit
+    conn.queueMaxDataCredit(newLimit)
+
+proc maybeRetirePeerStream*(conn: QuicConnection, streamId: uint64) =
+  if conn.isNil or streamId notin conn.streams or
+      conn.isLocalInitiatedStream(streamId):
+    return
+  let streamObj = conn.streams[streamId]
+  let recvClosed = streamObj.recvState in {qrsDataRecvd, qrsResetRecvd}
+  let sendClosed = streamObj.sendState in {qssDataRecvd, qssResetRecvd}
+  let complete =
+    if streamObj.direction == qsdBidirectional: recvClosed and sendClosed
+    else: recvClosed
+  if not complete:
+    return
+
+  let direction = streamObj.direction
+  if streamObj.finalSizeKnown:
+    if high(uint64) - conn.recvDataConsumed >= streamObj.finalSize:
+      conn.recvDataConsumed += streamObj.finalSize
+  conn.streams.del(streamId)
+  conn.retiredPeerStreams[streamId] = true
+
+  var retiredBefore =
+    if direction == qsdBidirectional: conn.retiredPeerBidiBefore
+    else: conn.retiredPeerUniBefore
+  let lowBits = conn.peerStreamLowBits(direction)
+  while ((retiredBefore shl 2) or lowBits) in conn.retiredPeerStreams:
+    conn.retiredPeerStreams.del((retiredBefore shl 2) or lowBits)
+    inc retiredBefore
+  if direction == qsdBidirectional:
+    conn.retiredPeerBidiBefore = retiredBefore
+  else:
+    conn.retiredPeerUniBefore = retiredBefore
+
+  const MaxStreamsLimit = (1'u64 shl 60) - 1'u64
+  var newLimit: uint64
+  if direction == qsdBidirectional:
+    if conn.localTransportParameters.initialMaxStreamsBidi >= MaxStreamsLimit:
+      return
+    inc conn.localTransportParameters.initialMaxStreamsBidi
+    newLimit = conn.localTransportParameters.initialMaxStreamsBidi
+    if newLimit - min(newLimit, conn.advertisedMaxStreamsBidi) <
+        conn.maxStreamsBidiCreditBatch:
+      conn.maybeReplenishReceiveDataCredit()
+      return
+    conn.advertisedMaxStreamsBidi = newLimit
+  else:
+    if conn.localTransportParameters.initialMaxStreamsUni >= MaxStreamsLimit:
+      return
+    inc conn.localTransportParameters.initialMaxStreamsUni
+    newLimit = conn.localTransportParameters.initialMaxStreamsUni
+    if newLimit - min(newLimit, conn.advertisedMaxStreamsUni) <
+        conn.maxStreamsUniCreditBatch:
+      conn.maybeReplenishReceiveDataCredit()
+      return
+    conn.advertisedMaxStreamsUni = newLimit
+  conn.queueMaxStreamsCredit(direction, newLimit)
+  conn.maybeReplenishReceiveDataCredit()
+
 proc validateNextLocalStreamId(conn: QuicConnection,
                                streamId: uint64,
                                expectedLowBits: uint64,
@@ -597,7 +779,11 @@ proc nextPacketNumber(conn: QuicConnection, space: QuicPacketNumberSpace): uint6
   conn.sendPacketNumber[i] += 1
 
 proc pushPendingAck(conn: QuicConnection, space: QuicPacketNumberSpace, pn: uint64) =
-  conn.pendingAcks[spaceIdx(space)].add pn
+  let i = spaceIdx(space)
+  conn.pendingAcks[i].add pn
+  if space == qpnsApplication and conn.pendingAckDeadlineMicros[i] == 0'i64:
+    let delayUs = int64(conn.localTransportParameters.maxAckDelay) * 1_000'i64
+    conn.pendingAckDeadlineMicros[i] = nowMicros() + max(1'i64, delayUs)
 
 proc pruneReceivedPacketHistory(conn: QuicConnection, idx: int) =
   if idx < 0 or idx > 2:
@@ -631,6 +817,15 @@ proc markPacketNumberReceived(conn: QuicConnection,
   conn.pruneReceivedPacketHistory(idx)
   true
 
+proc currentPtoMicros(conn: QuicConnection,
+                      space: QuicPacketNumberSpace): int64 {.inline.} =
+  let maxAckDelayMicros =
+    if space == qpnsApplication:
+      int64(conn.peerTransportParameters.maxAckDelay) * 1_000'i64
+    else:
+      0'i64
+  conn.recovery.currentPtoMicros(maxAckDelayMicros)
+
 proc updatePtoDeadline(conn: QuicConnection, space: QuicPacketNumberSpace) =
   let i = spaceIdx(space)
   if conn.sentPackets[i].len == 0:
@@ -643,7 +838,7 @@ proc updatePtoDeadline(conn: QuicConnection, space: QuicPacketNumberSpace) =
   if latestSent <= 0:
     conn.ptoDeadlineMicros[i] = 0
     return
-  conn.ptoDeadlineMicros[i] = latestSent + conn.recovery.currentPtoMicros()
+  conn.ptoDeadlineMicros[i] = latestSent + conn.currentPtoMicros(space)
 
 proc queueRetransmittableFrames(conn: QuicConnection,
                                 space: QuicPacketNumberSpace,
@@ -664,14 +859,17 @@ proc queuePtoProbe*(conn: QuicConnection, space: QuicPacketNumberSpace) =
     return
   var oldestPn = high(uint64)
   var found = false
-  for pn, meta in conn.sentPackets[i]:
-    if meta.ackEliciting and meta.retransmittableFrames.len > 0 and pn < oldestPn:
+  for pn in conn.sentPackets[i].keys:
+    if conn.sentPackets[i][pn].ackEliciting and
+        conn.sentPackets[i][pn].retransmittableFrames.len > 0 and pn < oldestPn:
       oldestPn = pn
       found = true
   if not found:
     return
-  let meta = conn.sentPackets[i][oldestPn]
-  conn.queueRetransmittableFrames(space, meta.retransmittableFrames)
+  conn.queueRetransmittableFrames(
+    space,
+    conn.sentPackets[i][oldestPn].retransmittableFrames
+  )
   if conn.ptoProbeCwndBypassBudget < high(int):
     inc conn.ptoProbeCwndBypassBudget
   conn.recovery.onPtoExpired()
@@ -698,6 +896,31 @@ proc consumePendingAcks*(conn: QuicConnection, space: QuicPacketNumberSpace): se
   let i = spaceIdx(space)
   result = conn.pendingAcks[i]
   conn.pendingAcks[i] = @[]
+  conn.pendingAckDeadlineMicros[i] = 0'i64
+
+proc consumeStandaloneAcks*(conn: QuicConnection,
+                            space: QuicPacketNumberSpace,
+                            currentMicros: int64): seq[uint64] =
+  ## Initial and Handshake ACKs are immediate. Application-data ACKs follow
+  ## QUIC's two-packet/max_ack_delay policy, leaving a chance to piggyback.
+  let i = spaceIdx(space)
+  if conn.pendingAcks[i].len == 0:
+    return
+  if space == qpnsApplication and conn.pendingAcks[i].len < 2 and
+      currentMicros < conn.pendingAckDeadlineMicros[i]:
+    return
+  result = conn.consumePendingAcks(space)
+
+proc delayedAckWaitMs*(conn: QuicConnection, currentMicros: int64): int =
+  ## Milliseconds until a pending application ACK is due, or -1 if none.
+  ## Round up so the timer cannot fire before the advertised deadline.
+  let i = spaceIdx(qpnsApplication)
+  if conn.pendingAcks[i].len == 0 or conn.pendingAckDeadlineMicros[i] == 0'i64:
+    return -1
+  let remaining = conn.pendingAckDeadlineMicros[i] - currentMicros
+  if remaining <= 0'i64:
+    return 0
+  int((remaining + 999'i64) div 1_000'i64)
 
 proc buildAckFrame*(ackedPns: seq[uint64]): QuicFrame =
   if ackedPns.len == 0:
@@ -767,6 +990,8 @@ proc applyFlowControlFrame(conn: QuicConnection, frame: QuicFrame) =
     conn.localTransportParameters.initialMaxData =
       max(conn.localTransportParameters.initialMaxData, frame.maxData)
   of qfkMaxStreamData:
+    if conn.isRetiredPeerStream(frame.maxStreamDataStreamId):
+      return
     let direction = streamDirection(frame.maxStreamDataStreamId)
     let localInitiated = conn.isLocalInitiatedStream(frame.maxStreamDataStreamId)
     let canLocalSend = direction == qsdBidirectional or localInitiated
@@ -784,11 +1009,11 @@ proc applyFlowControlFrame(conn: QuicConnection, frame: QuicFrame) =
       conn.enterDraining()
       return
     if frame.maxStreamsBidi:
-      conn.localTransportParameters.initialMaxStreamsBidi =
-        max(conn.localTransportParameters.initialMaxStreamsBidi, frame.maxStreams)
+      conn.peerTransportParameters.initialMaxStreamsBidi =
+        max(conn.peerTransportParameters.initialMaxStreamsBidi, frame.maxStreams)
     else:
-      conn.localTransportParameters.initialMaxStreamsUni =
-        max(conn.localTransportParameters.initialMaxStreamsUni, frame.maxStreams)
+      conn.peerTransportParameters.initialMaxStreamsUni =
+        max(conn.peerTransportParameters.initialMaxStreamsUni, frame.maxStreams)
   else:
     discard
 
@@ -868,18 +1093,25 @@ proc queueRetransmittableFrames(conn: QuicConnection,
                                 space: QuicPacketNumberSpace,
                                 frames: openArray[QuicFrame]) =
   let idx = spaceIdx(space)
-  for f in frames:
-    if isRetransmittableFrame(f):
-      conn.pendingRetransmitFrames[idx].add f
+  # Sent-packet metadata is filtered when it is created, so appending the
+  # whole slice avoids an extra temporary QuicFrame copy for every element.
+  conn.pendingRetransmitFrames[idx].add frames
+
+proc collectRetransmittableFrames(frames: openArray[QuicFrame]): seq[QuicFrame] =
+  for i in 0 ..< frames.len:
+    if isRetransmittableFrame(frames[i]):
+      result.add frames[i]
 
 proc markAckedStreamFrames(conn: QuicConnection, frames: openArray[QuicFrame]) =
   for f in frames:
-    if f.kind == qfkStream:
-      let s = conn.getOrCreateStream(f.streamId)
+    if f.kind == qfkStream and f.streamId in conn.streams:
+      let s = conn.streams[f.streamId]
       let acked = f.streamOffset + uint64(f.streamData.len)
       s.markSendAcked(acked)
+      conn.maybeRetirePeerStream(f.streamId)
 
-proc processAckFrame(conn: QuicConnection, frame: QuicFrame, ackSpace: QuicPacketNumberSpace) =
+proc processAckFrame(conn: QuicConnection, frame: QuicFrame,
+                     ackSpace: QuicPacketNumberSpace) =
   if frame.kind != qfkAck:
     return
 
@@ -911,18 +1143,17 @@ proc processAckFrame(conn: QuicConnection, frame: QuicFrame, ackSpace: QuicPacke
         haveLargest = true
 
   for pn in acked:
-    let meta = conn.sentPackets[i][pn]
-    conn.markAckedStreamFrames(meta.retransmittableFrames)
-    conn.recovery.onPacketAcked(meta.payloadBytes)
+    conn.markAckedStreamFrames(conn.sentPackets[i][pn].retransmittableFrames)
+    conn.recovery.onPacketAcked(conn.sentPackets[i][pn].payloadBytes)
     conn.sentPackets[i].del(pn)
 
+  let nowTs = nowMicros()
   if haveLargest and largestAckedSentAt > 0:
-    let latestRtt = max(1'i64, nowMicros() - largestAckedSentAt)
+    let latestRtt = max(1'i64, nowTs - largestAckedSentAt)
     let ackDelayExponent = int(conn.peerTransportParameters.ackDelayExponent)
     let ackDelayMicros = int64(frame.ackDelay shl min(ackDelayExponent, 20))
     conn.recovery.updateRtt(latestRtt, ackDelayMicros)
 
-  let nowTs = nowMicros()
   let srtt = if conn.recovery.smoothedRttMicros > 0: conn.recovery.smoothedRttMicros else: QuicInitialRttMicros
   let latest = if conn.recovery.latestRttMicros > 0: conn.recovery.latestRttMicros else: srtt
   let timeThreshold = max((max(srtt, latest) * 9'i64) div 8'i64, QuicGranularityMicros)
@@ -931,30 +1162,46 @@ proc processAckFrame(conn: QuicConnection, frame: QuicFrame, ackSpace: QuicPacke
   var lost: seq[uint64] = @[]
   var earliestLostAckElicitingAt = int64.high
   var latestLostAckElicitingAt = 0'i64
+  var latestOutstandingAckElicitingAt = 0'i64
   for pn, meta in conn.sentPackets[i].pairs:
     let packetThresholdLost = pn + 3'u64 <= frame.largestAcked
     let timeThresholdLost = meta.sentAtMicros > 0 and meta.sentAtMicros <= lossTimeCutoff
     if packetThresholdLost or timeThresholdLost:
       lost.add pn
+    elif meta.ackEliciting and meta.sentAtMicros > latestOutstandingAckElicitingAt:
+      latestOutstandingAckElicitingAt = meta.sentAtMicros
   for pn in lost:
-    let meta = conn.sentPackets[i][pn]
-    conn.recovery.onPacketLost(meta.payloadBytes)
-    conn.queueRetransmittableFrames(ackSpace, meta.retransmittableFrames)
-    if meta.ackEliciting and meta.sentAtMicros > 0:
-      earliestLostAckElicitingAt = min(earliestLostAckElicitingAt, meta.sentAtMicros)
-      latestLostAckElicitingAt = max(latestLostAckElicitingAt, meta.sentAtMicros)
+    conn.recovery.onPacketLost(conn.sentPackets[i][pn].payloadBytes)
+    conn.queueRetransmittableFrames(
+      ackSpace,
+      conn.sentPackets[i][pn].retransmittableFrames
+    )
+    if conn.sentPackets[i][pn].ackEliciting and
+        conn.sentPackets[i][pn].sentAtMicros > 0:
+      earliestLostAckElicitingAt = min(
+        earliestLostAckElicitingAt,
+        conn.sentPackets[i][pn].sentAtMicros
+      )
+      latestLostAckElicitingAt = max(
+        latestLostAckElicitingAt,
+        conn.sentPackets[i][pn].sentAtMicros
+      )
     conn.sentPackets[i].del(pn)
 
   if earliestLostAckElicitingAt != int64.high and latestLostAckElicitingAt >= earliestLostAckElicitingAt:
     # RFC9002-style persistent congestion approximation: sustained ack-eliciting loss
     # over a period longer than two PTO intervals.
     let lossSpan = latestLostAckElicitingAt - earliestLostAckElicitingAt
-    if lossSpan >= conn.recovery.currentPtoMicros() * 2'i64:
+    if lossSpan >= conn.currentPtoMicros(ackSpace) * 2'i64:
       conn.recovery.onPersistentCongestion()
 
   conn.emitQlog("ack-processed space=" & $ackSpace &
     " acked=" & $acked.len & " lost=" & $lost.len)
-  conn.updatePtoDeadline(ackSpace)
+  conn.ptoDeadlineMicros[i] =
+    if latestOutstandingAckElicitingAt > 0:
+      latestOutstandingAckElicitingAt + conn.currentPtoMicros(ackSpace)
+    else:
+      0'i64
 
 proc queueCryptoData*(conn: QuicConnection,
                       level: QuicEncryptionLevel,
@@ -1016,7 +1263,7 @@ proc ingestCryptoData*(conn: QuicConnection,
       "crypto-buffer-exceeded level=" & $level &
       " buffered=" & $conn.cryptoRecvBufferedBytes[i] &
       " incoming_delta=" & $delta,
-      kind = "error"
+      logKind = "error"
     )
     conn.setCloseReason(0x0D'u64, "CRYPTO buffer exceeded")
     conn.enterDraining()
@@ -1166,6 +1413,8 @@ proc applyReceivedFrame*(conn: QuicConnection,
 
   case frame.kind
   of qfkStream:
+    if conn.isRetiredPeerStream(frame.streamId):
+      return
     let direction = streamDirection(frame.streamId)
     let localInitiated = conn.isLocalInitiatedStream(frame.streamId)
     let canPeerSend = direction == qsdBidirectional or not localInitiated
@@ -1176,8 +1425,21 @@ proc applyReceivedFrame*(conn: QuicConnection,
     let s = getOrCloseOnStreamAccess(frame.streamId, "STREAM")
     if s.isNil:
       return
+    if uint64(frame.streamData.len) > high(uint64) - frame.streamOffset:
+      conn.setCloseReason(0x07'u64, "STREAM offset overflows")
+      conn.enterDraining()
+      return
+    let endOffset = frame.streamOffset + uint64(frame.streamData.len)
+    let newlyReceived =
+      if endOffset > s.recvHighestOffset: endOffset - s.recvHighestOffset
+      else: 0'u64
+    if newlyReceived > conn.recvDataLimit - min(conn.recvDataUsed, conn.recvDataLimit):
+      conn.setCloseReason(0x03'u64, "STREAM exceeds connection flow-control limit")
+      conn.enterDraining()
+      return
     try:
       s.pushRecvData(frame.streamOffset, frame.streamData, frame.streamFin)
+      conn.recvDataUsed += newlyReceived
     except ValueError as e:
       let lower = e.msg.toLowerAscii
       if lower.contains("flow-control window exceeded"):
@@ -1206,7 +1468,7 @@ proc applyReceivedFrame*(conn: QuicConnection,
         "incoming-datagram-dropped queue_count=" & $conn.incomingDatagrams.len &
         " queue_bytes=" & $conn.incomingDatagramBytesQueued &
         " frame_bytes=" & $datagramLen,
-        kind = "drop"
+        logKind = "drop"
       )
     else:
       conn.incomingDatagrams.add frame.datagramData
@@ -1296,6 +1558,8 @@ proc applyReceivedFrame*(conn: QuicConnection,
   of qfkAck:
     conn.processAckFrame(frame, frameSpace)
   of qfkResetStream:
+    if conn.isRetiredPeerStream(frame.resetStreamId):
+      return
     let direction = streamDirection(frame.resetStreamId)
     let localInitiated = conn.isLocalInitiatedStream(frame.resetStreamId)
     let canPeerSend = direction == qsdBidirectional or not localInitiated
@@ -1318,6 +1582,8 @@ proc applyReceivedFrame*(conn: QuicConnection,
     s.finalSize = frame.resetFinalSize
     s.recvState = qrsResetRecvd
   of qfkStopSending:
+    if conn.isRetiredPeerStream(frame.stopSendingStreamId):
+      return
     let direction = streamDirection(frame.stopSendingStreamId)
     let localInitiated = conn.isLocalInitiatedStream(frame.stopSendingStreamId)
     let canPeerReceive = direction == qsdBidirectional or localInitiated
@@ -1346,16 +1612,17 @@ proc parsePacketNumberBytes(data: openArray[byte], offset: var int, pnLen: int):
   pn
 
 proc parseFramesPayload(data: openArray[byte]): seq[QuicFrame]
+proc rotate1RttKeyPhase*(conn: QuicConnection)
 
 proc tryDecodeWithPacketKeys(conn: QuicConnection,
                              packetBytes: openArray[byte],
                              packetType: QuicPacketType,
                              headerTemplate: QuicPacketHeader,
                              pnOffset: int,
-                             keys: QuicPacketProtectionKeys,
+                             keys: ptr QuicPacketProtectionKeys,
                              decoded: var QuicPacket,
                              decodeErr: var string): bool =
-  if not keys.ready:
+  if keys.isNil or not keys[].ready:
     decodeErr = "missing packet keys"
     return false
   if pnOffset < 0 or pnOffset >= packetBytes.len:
@@ -1369,12 +1636,12 @@ proc tryDecodeWithPacketKeys(conn: QuicConnection,
   if sampleOffset + 16 > mutablePacket.len:
     decodeErr = "protected packet sample truncated"
     return false
-  var sample = newSeq[byte](16)
+  var sample: array[16, byte]
   for i in 0 ..< 16:
     sample[i] = mutablePacket[sampleOffset + i]
   let mask =
     try:
-      headerProtectionMask(keys.cipher, keys.hp, sample)
+      headerProtectionMask(keys[].cipher, keys[].hp, sample, conn.packetProtectionContext)
     except CatchableError:
       decodeErr =
         if getCurrentExceptionMsg().len > 0:
@@ -1421,20 +1688,18 @@ proc tryDecodeWithPacketKeys(conn: QuicConnection,
     return false
 
   let cipherLen = (payloadEnd - payloadStart) - GcmTagLen
-  var aad = newSeq[byte](payloadStart)
-  for i in 0 ..< payloadStart:
-    aad[i] = mutablePacket[i]
-  var ciphertext = newSeq[byte](cipherLen)
-  for i in 0 ..< cipherLen:
-    ciphertext[i] = mutablePacket[payloadStart + i]
-  var tag = newSeq[byte](GcmTagLen)
-  for i in 0 ..< GcmTagLen:
-    tag[i] = mutablePacket[payloadStart + cipherLen + i]
-
-  let nonce = makeNonce(keys.iv, packetNumber)
+  let nonce = makeNonce(keys[].iv, packetNumber)
   let plaintext =
     try:
-      decryptPacketPayload(keys.cipher, keys.key, nonce, aad, ciphertext, tag)
+      decryptPacketPayload(
+        keys[].cipher,
+        keys[].key,
+        nonce,
+        mutablePacket.toOpenArray(0, payloadStart - 1),
+        mutablePacket.toOpenArray(payloadStart, payloadStart + cipherLen - 1),
+        mutablePacket.toOpenArray(payloadStart + cipherLen, payloadEnd - 1),
+        conn.packetProtectionContext
+      )
     except CatchableError:
       decodeErr =
         if getCurrentExceptionMsg().len > 0:
@@ -1484,13 +1749,14 @@ proc parseFramesPayload(data: openArray[byte]): seq[QuicFrame] =
 
 proc readKeysForPacket(conn: QuicConnection,
                        packetType: QuicPacketType,
-                       header: QuicPacketHeader): QuicPacketProtectionKeys =
+                       header: ptr QuicPacketHeader): ptr QuicPacketProtectionKeys =
   if packetType == qptInitial:
     # Initial secrets are bound to the original destination CID across the
     # whole Initial epoch (RFC 9001).
     let cid =
       if conn.initialSecretConnId.len > 0: conn.initialSecretConnId
-      else: header.dstConnId
+      elif header != nil: header[].dstConnId
+      else: conn.localConnId
     if cid.len > 0:
       conn.initialSecretConnId = @cid
       conn.installInitialSecrets(cid)
@@ -1499,17 +1765,18 @@ proc readKeysForPacket(conn: QuicConnection,
     of qptHandshake: keyIdx(qelHandshake)
     of qptShort, qpt0Rtt: keyIdx(qelApplication)
     else: keyIdx(qelInitial)
-  result = conn.levelReadKeys[i]
+  addr conn.levelReadKeys[i]
 
 proc writeKeysForPacket(conn: QuicConnection,
                         packetType: QuicPacketType,
-                        header: QuicPacketHeader): QuicPacketProtectionKeys =
+                        header: ptr QuicPacketHeader): ptr QuicPacketProtectionKeys =
   if packetType == qptInitial:
     # Initial secrets are bound to the original destination CID across the
     # whole Initial epoch (RFC 9001).
     let cid =
       if conn.initialSecretConnId.len > 0: conn.initialSecretConnId
-      else: header.dstConnId
+      elif header != nil: header[].dstConnId
+      else: conn.peerConnId
     if cid.len > 0:
       conn.initialSecretConnId = @cid
       conn.installInitialSecrets(cid)
@@ -1518,7 +1785,7 @@ proc writeKeysForPacket(conn: QuicConnection,
     of qptHandshake: keyIdx(qelHandshake)
     of qptShort, qpt0Rtt: keyIdx(qelApplication)
     else: keyIdx(qelInitial)
-  result = conn.levelWriteKeys[i]
+  addr conn.levelWriteKeys[i]
 
 proc canEncodePacketType*(conn: QuicConnection, packetType: QuicPacketType): bool =
   if packetType in {qptRetry, qptVersionNegotiation}:
@@ -1526,18 +1793,8 @@ proc canEncodePacketType*(conn: QuicConnection, packetType: QuicPacketType): boo
   if packetType == qptShort:
     if conn.state != qcsActive or conn.handshakeState != qhsOneRtt:
       return false
-  let header = QuicPacketHeader(
-    packetType: packetType,
-    version: conn.version,
-    dstConnId: conn.peerConnId,
-    srcConnId: conn.localConnId,
-    token: @[],
-    keyPhase: false,
-    packetNumberLen: 2,
-    payloadLen: 0
-  )
-  let keys = conn.writeKeysForPacket(packetType, header)
-  keys.ready
+  let keys = conn.writeKeysForPacket(packetType, nil)
+  keys != nil and keys[].ready
 
 proc encodeProtectedPacket*(conn: QuicConnection,
                             packetType: QuicPacketType,
@@ -1545,9 +1802,9 @@ proc encodeProtectedPacket*(conn: QuicConnection,
   if packetType == qptRetry or packetType == qptVersionNegotiation:
     return conn.encodeUnprotectedPacket(packetType, frames)
 
-  var payload: seq[byte] = @[]
+  var plaintext: seq[byte] = @[]
   for f in frames:
-    payload.add encodeFrame(f)
+    plaintext.appendFrame(f)
 
   let space = packetTypeToSpace(packetType)
   let pn = conn.nextPacketNumber(space)
@@ -1560,13 +1817,12 @@ proc encodeProtectedPacket*(conn: QuicConnection,
     token: if packetType == qptInitial: conn.activeRetryToken else: @[],
     keyPhase: (packetType == qptShort and conn.oneRttKeyPhase),
     packetNumberLen: pnLen,
-    payloadLen: payload.len + pnLen + GcmTagLen
+    payloadLen: plaintext.len + pnLen + GcmTagLen
   )
-  let keys = conn.writeKeysForPacket(packetType, header)
-  if not keys.ready:
+  let keys = conn.writeKeysForPacket(packetType, unsafeAddr header)
+  if keys.isNil or not keys[].ready:
     raise newException(ValueError, "protected packet encode requires active keys for packet type " & $packetType)
 
-  var plaintext = payload
   let minPlainForSample = max(0, 4 - pnLen)
   if plaintext.len < minPlainForSample:
     for _ in 0 ..< (minPlainForSample - plaintext.len):
@@ -1589,27 +1845,40 @@ proc encodeProtectedPacket*(conn: QuicConnection,
       for _ in 0 ..< need:
         plaintext.add 0'u8
 
-  let headerBytes = encodePacketHeader(header, payloadLen = plaintext.len + GcmTagLen, packetNumberLen = pnLen)
-  var aad = headerBytes
-  aad.appendPacketNumber(pn, pnLen)
-  let nonce = makeNonce(keys.iv, pn)
-  let enc = encryptPacketPayload(keys.cipher, keys.key, nonce, aad, plaintext)
-
-  result = headerBytes
+  result = encodePacketHeader(
+    header,
+    payloadLen = plaintext.len + GcmTagLen,
+    packetNumberLen = pnLen
+  )
+  let pnOffset = result.len
   result.appendPacketNumber(pn, pnLen)
+  let nonce = makeNonce(keys[].iv, pn)
+  let enc = encryptPacketPayload(
+    keys[].cipher,
+    keys[].key,
+    nonce,
+    result,
+    plaintext,
+    conn.packetProtectionContext
+  )
+
   result.add enc.ciphertext
   for i in 0 ..< GcmTagLen:
     result.add enc.tag[i]
 
-  let pnOffset = headerBytes.len
   let sampleOffset = pnOffset + 4
   if sampleOffset + 16 > result.len:
     raise newException(ValueError, "protected packet encode sample truncated")
 
-  var sample = newSeq[byte](16)
+  var sample: array[16, byte]
   for i in 0 ..< 16:
     sample[i] = result[sampleOffset + i]
-  let mask = headerProtectionMask(keys.cipher, keys.hp, sample)
+  let mask = headerProtectionMask(
+    keys[].cipher,
+    keys[].hp,
+    sample,
+    conn.packetProtectionContext
+  )
   let firstMask = if packetType == qptShort: 0x1F'u8 else: 0x0F'u8
   result[0] = result[0] xor (mask[0] and firstMask)
   for i in 0 ..< pnLen:
@@ -1623,7 +1892,7 @@ proc encodeProtectedPacket*(conn: QuicConnection,
     sentAtMicros: 0'i64,
     payloadBytes: result.len,
     ackEliciting: ackEliciting,
-    retransmittableFrames: @frames
+    retransmittableFrames: collectRetransmittableFrames(frames)
   )
   conn.pendingSendRecords.add QuicPendingSendRecord(
     space: space,
@@ -1632,7 +1901,8 @@ proc encodeProtectedPacket*(conn: QuicConnection,
     ackEliciting: ackEliciting
   )
   conn.emitQlog("protected-packet-sent type=" & $packetType & " pn=" & $pn,
-    kind = "packet-sent", packetType = packetType, packetNumber = pn, hasPacket = true)
+    logKind = "packet-sent", logPacketType = packetType,
+    logPacketNumber = pn, logHasPacket = true)
 
 proc decodeProtectedPacket*(conn: QuicConnection,
                             packetBytes: openArray[byte]): QuicPacket =
@@ -1660,8 +1930,8 @@ proc decodeProtectedPacket*(conn: QuicConnection,
   let pnOffset = off
 
   if packetType != qptShort:
-    let keys = conn.readKeysForPacket(packetType, result.header)
-    if not keys.ready:
+    let keys = conn.readKeysForPacket(packetType, addr result.header)
+    if keys.isNil or not keys[].ready:
       raise newException(ValueError, "protected packet decode requires active keys for packet type " & $packetType)
     var decodeErr = ""
     if not conn.tryDecodeWithPacketKeys(
@@ -1675,12 +1945,13 @@ proc decodeProtectedPacket*(conn: QuicConnection,
     ):
       raise newException(ValueError, decodeErr)
     conn.emitQlog("protected-packet-received type=" & $packetType & " pn=" & $result.packetNumber,
-      kind = "packet-received", packetType = packetType, packetNumber = result.packetNumber, hasPacket = true)
+      logKind = "packet-received", logPacketType = packetType,
+      logPacketNumber = result.packetNumber, logHasPacket = true)
     return
 
   let appIdx = keyIdx(qelApplication)
-  let currentKeys = conn.levelReadKeys[appIdx]
-  if not currentKeys.ready:
+  let currentKeys = addr conn.levelReadKeys[appIdx]
+  if not currentKeys[].ready:
     raise newException(ValueError, "protected packet decode requires active keys for packet type " & $packetType)
 
   var attemptErrs: seq[string] = @[]
@@ -1709,7 +1980,7 @@ proc decodeProtectedPacket*(conn: QuicConnection,
       packetType,
       result.header,
       pnOffset,
-      conn.previousOneRttReadKeys,
+      addr conn.previousOneRttReadKeys,
       decoded,
       decodeErr
     ):
@@ -1724,7 +1995,7 @@ proc decodeProtectedPacket*(conn: QuicConnection,
       version = conn.version,
       hashAlg = conn.packetProtectionHash
     )
-    let nextKeys = QuicPacketProtectionKeys(
+    var nextKeys = QuicPacketProtectionKeys(
       cipher: conn.packetCipher,
       key: deriveAeadKey(
         nextSecret,
@@ -1737,12 +2008,9 @@ proc decodeProtectedPacket*(conn: QuicConnection,
         version = conn.version,
         hashAlg = conn.packetProtectionHash
       ),
-      hp: deriveHeaderProtectionKey(
-        nextSecret,
-        keyLen = hpKeyLenForCipher(conn.packetCipher),
-        version = conn.version,
-        hashAlg = conn.packetProtectionHash
-      ),
+      # RFC 9001 section 6: key updates replace the packet protection key and
+      # IV, but the header protection key is not updated.
+      hp: currentKeys[].hp,
       ready: true
     )
     if conn.tryDecodeWithPacketKeys(
@@ -1750,7 +2018,7 @@ proc decodeProtectedPacket*(conn: QuicConnection,
       packetType,
       result.header,
       pnOffset,
-      nextKeys,
+      addr nextKeys,
       decoded,
       decodeErr
     ):
@@ -1761,6 +2029,11 @@ proc decodeProtectedPacket*(conn: QuicConnection,
       conn.applicationReadTrafficSecret = nextSecret
       conn.oneRttPacketsDecodedInCurrentPhase = 0
       conn.oneRttReadKeyPhase = decoded.header.keyPhase
+      # Confirm a peer-initiated update by advancing our sending keys to the
+      # same phase. This lets the initiator observe the update before it is
+      # permitted to initiate another one (RFC 9001 section 6.1).
+      if conn.oneRttKeyPhase != decoded.header.keyPhase:
+        conn.rotate1RttKeyPhase()
       decodedOk = true
     else:
       attemptErrs.add "next: " & decodeErr
@@ -1784,10 +2057,11 @@ proc decodeProtectedPacket*(conn: QuicConnection,
       conn.previousOneRttReadKeys = QuicPacketProtectionKeys()
       conn.hasPreviousOneRttReadKeys = false
       conn.emitQlog("retired previous 1-rtt read keys",
-        kind = "key-update")
+        logKind = "key-update")
   result = decoded
   conn.emitQlog("protected-packet-received type=" & $packetType & " pn=" & $result.packetNumber,
-    kind = "packet-received", packetType = packetType, packetNumber = result.packetNumber, hasPacket = true)
+    logKind = "packet-received", logPacketType = packetType,
+    logPacketNumber = result.packetNumber, logHasPacket = true)
 
 proc decodeUnprotectedPacket*(conn: QuicConnection,
                               packetBytes: openArray[byte]): QuicPacket =
@@ -1845,9 +2119,13 @@ proc onPacketReceived*(conn: QuicConnection,
   let freshPacket = conn.markPacketNumberReceived(space, packet.packetNumber)
   if not freshPacket:
     conn.emitQlog("packet-duplicate type=" & $packet.header.packetType & " pn=" & $packet.packetNumber,
-      kind = "packet-duplicate", packetType = packet.header.packetType, packetNumber = packet.packetNumber, hasPacket = true)
+      logKind = "packet-duplicate", logPacketType = packet.header.packetType,
+      logPacketNumber = packet.packetNumber, logHasPacket = true)
     return
-  conn.pushPendingAck(space, packet.packetNumber)
+  # ACK-only packets are not ack-eliciting (RFC 9000 section 13.2.1). ACKing
+  # them creates an unbounded ACK-of-ACK loop and wastes one packet each way.
+  if hasAckElicitingFrames(packet.frames):
+    conn.pushPendingAck(space, packet.packetNumber)
   if packet.header.packetType == qptHandshake or packet.header.packetType == qptShort:
     conn.addressValidated = true
     if peerAddress.len > 0 and peerPort > 0:
@@ -1907,7 +2185,7 @@ proc encodeUnprotectedPacket*(conn: QuicConnection,
     sentAtMicros: 0'i64,
     payloadBytes: result.len,
     ackEliciting: ackEliciting,
-    retransmittableFrames: @frames
+    retransmittableFrames: collectRetransmittableFrames(frames)
   )
   conn.pendingSendRecords.add QuicPendingSendRecord(
     space: space,
@@ -1948,19 +2226,56 @@ proc notePacketActuallySent*(conn: QuicConnection) =
     conn.pendingSendRecords = conn.pendingSendRecords[1 .. ^1]
 
   let i = spaceIdx(rec.space)
+  let sentAt = nowMicros()
   if rec.pn in conn.sentPackets[i]:
-    conn.sentPackets[i][rec.pn].sentAtMicros = nowMicros()
+    conn.sentPackets[i][rec.pn].sentAtMicros = sentAt
   conn.recovery.onPacketSent(rec.payloadBytes, ackEliciting = rec.ackEliciting)
-  conn.updatePtoDeadline(rec.space)
-  conn.noteActivity()
+  # A newly sent ack-eliciting packet is necessarily the latest outstanding
+  # candidate, so avoid rescanning the entire sent-packet table per send.
+  # ACK/loss processing still recomputes the deadline after removals.
+  if rec.ackEliciting:
+    conn.ptoDeadlineMicros[i] = sentAt + conn.currentPtoMicros(rec.space)
+    # RFC 9000 resets the idle timer only for the first ack-eliciting send
+    # after receiving a packet. PTO retransmissions must not keep an abandoned
+    # connection (and all of its stream state) alive indefinitely.
+    if not conn.ackElicitingSentSinceLastReceive:
+      conn.ackElicitingSentSinceLastReceive = true
+      conn.noteActivity(sentAt)
 
 proc popOutgoingDatagrams*(conn: QuicConnection): seq[seq[byte]] =
   result = conn.outgoingDatagrams
   conn.outgoingDatagrams = @[]
 
+proc beginStreamSendBatch*(conn: QuicConnection) {.inline.} =
+  ## Defer STREAM packet construction while an application processes all
+  ## readable streams from one received packet. The endpoint can then fill
+  ## each outgoing QUIC packet instead of emitting one datagram per callback.
+  inc conn.streamSendBatchDepth
+
+proc endStreamSendBatch*(conn: QuicConnection) {.inline.} =
+  if conn.streamSendBatchDepth > 0:
+    dec conn.streamSendBatchDepth
+
+proc streamSendBatchActive*(conn: QuicConnection): bool {.inline.} =
+  conn.streamSendBatchDepth > 0
+
 proc popPendingControlFrames*(conn: QuicConnection): seq[QuicFrame] =
   result = conn.pendingControlFrames
   conn.pendingControlFrames = @[]
+
+proc takePiggybackControlFrames*(conn: QuicConnection): QuicPiggybackControlBatch =
+  ## Pull a bounded number of idempotent flow-control credits into the next
+  ## 1-RTT application packet. Other control frames retain their queue order.
+  if conn.pendingControlFrames.len == 0:
+    return
+  for i in countdown(conn.pendingControlFrames.high, 0):
+    let kind = conn.pendingControlFrames[i].kind
+    if kind in {qfkMaxData, qfkMaxStreamData, qfkMaxStreams}:
+      result.frames[result.count] = conn.pendingControlFrames[i]
+      inc result.count
+      conn.pendingControlFrames.delete(i)
+      if result.count == result.frames.len:
+        break
 
 proc drainSendStreamFrames*(conn: QuicConnection,
                             maxFrameData: int = 1024,
@@ -2038,12 +2353,14 @@ proc is0RttUsable*(conn: QuicConnection): bool =
 
 proc rotate1RttKeyPhase*(conn: QuicConnection) =
   if conn.applicationWriteTrafficSecret.len > 0:
+    let currentHp = conn.levelWriteKeys[keyIdx(qelApplication)].hp
     let nextSecret = deriveNextTrafficSecret(
       conn.applicationWriteTrafficSecret,
       version = conn.version,
       hashAlg = conn.packetProtectionHash
     )
     conn.setLevelWriteSecret(qelApplication, nextSecret)
+    conn.levelWriteKeys[keyIdx(qelApplication)].hp = currentHp
   conn.oneRttKeyPhase = not conn.oneRttKeyPhase
 
 proc noteDatagramReceived*(conn: QuicConnection,
@@ -2054,6 +2371,7 @@ proc noteDatagramReceived*(conn: QuicConnection,
     return
   conn.bytesReceived += uint64(datagramBytes)
   inc conn.datagramsReceived
+  conn.ackElicitingSentSinceLastReceive = false
   conn.noteActivity()
   if peerAddress.len > 0 and peerPort > 0:
     conn.pathManager.noteDatagramReceived(peerAddress, peerPort, datagramBytes)

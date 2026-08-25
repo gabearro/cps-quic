@@ -259,40 +259,39 @@ proc parseFrame*(data: openArray[byte], offset: var int): QuicFrame =
 
   raise newException(ValueError, "unsupported QUIC frame type: 0x" & toHex(t.int, 2))
 
-proc encodeFrame*(frame: QuicFrame): seq[byte] =
-  result = @[]
+proc appendFrame*(dst: var seq[byte], frame: QuicFrame) =
   case frame.kind
   of qfkPadding:
-    result.add FramePadding
+    dst.add FramePadding
   of qfkPing:
-    result.add FramePing
+    dst.add FramePing
   of qfkAck:
-    result.add FrameAck
-    result.appendQuicVarInt(frame.largestAcked)
-    result.appendQuicVarInt(frame.ackDelay)
-    result.appendQuicVarInt(uint64(frame.extraRanges.len))
-    result.appendQuicVarInt(frame.firstAckRange)
+    dst.add FrameAck
+    dst.appendQuicVarInt(frame.largestAcked)
+    dst.appendQuicVarInt(frame.ackDelay)
+    dst.appendQuicVarInt(uint64(frame.extraRanges.len))
+    dst.appendQuicVarInt(frame.firstAckRange)
     for r in frame.extraRanges:
-      result.appendQuicVarInt(r.gap)
-      result.appendQuicVarInt(r.rangeLen)
+      dst.appendQuicVarInt(r.gap)
+      dst.appendQuicVarInt(r.rangeLen)
   of qfkResetStream:
-    result.add FrameResetStream
-    result.appendQuicVarInt(frame.resetStreamId)
-    result.appendQuicVarInt(frame.resetErrorCode)
-    result.appendQuicVarInt(frame.resetFinalSize)
+    dst.add FrameResetStream
+    dst.appendQuicVarInt(frame.resetStreamId)
+    dst.appendQuicVarInt(frame.resetErrorCode)
+    dst.appendQuicVarInt(frame.resetFinalSize)
   of qfkStopSending:
-    result.add FrameStopSending
-    result.appendQuicVarInt(frame.stopSendingStreamId)
-    result.appendQuicVarInt(frame.stopSendingErrorCode)
+    dst.add FrameStopSending
+    dst.appendQuicVarInt(frame.stopSendingStreamId)
+    dst.appendQuicVarInt(frame.stopSendingErrorCode)
   of qfkCrypto:
-    result.add FrameCrypto
-    result.appendQuicVarInt(frame.cryptoOffset)
-    result.appendQuicVarInt(uint64(frame.cryptoData.len))
-    result.appendBytes(frame.cryptoData)
+    dst.add FrameCrypto
+    dst.appendQuicVarInt(frame.cryptoOffset)
+    dst.appendQuicVarInt(uint64(frame.cryptoData.len))
+    dst.appendBytes(frame.cryptoData)
   of qfkNewToken:
-    result.add FrameNewToken
-    result.appendQuicVarInt(uint64(frame.newToken.len))
-    result.appendBytes(frame.newToken)
+    dst.add FrameNewToken
+    dst.appendQuicVarInt(uint64(frame.newToken.len))
+    dst.appendBytes(frame.newToken)
   of qfkStream:
     var typ = FrameStreamBase
     if frame.streamOffset > 0:
@@ -300,64 +299,68 @@ proc encodeFrame*(frame: QuicFrame): seq[byte] =
     typ = typ or 0x02'u8 # deterministic length encoding
     if frame.streamFin:
       typ = typ or 0x01'u8
-    result.add typ
-    result.appendQuicVarInt(frame.streamId)
+    dst.add typ
+    dst.appendQuicVarInt(frame.streamId)
     if frame.streamOffset > 0:
-      result.appendQuicVarInt(frame.streamOffset)
-    result.appendQuicVarInt(uint64(frame.streamData.len))
-    result.appendBytes(frame.streamData)
+      dst.appendQuicVarInt(frame.streamOffset)
+    dst.appendQuicVarInt(uint64(frame.streamData.len))
+    dst.appendBytes(frame.streamData)
   of qfkMaxData:
-    result.add FrameMaxData
-    result.appendQuicVarInt(frame.maxData)
+    dst.add FrameMaxData
+    dst.appendQuicVarInt(frame.maxData)
   of qfkMaxStreamData:
-    result.add FrameMaxStreamData
-    result.appendQuicVarInt(frame.maxStreamDataStreamId)
-    result.appendQuicVarInt(frame.maxStreamData)
+    dst.add FrameMaxStreamData
+    dst.appendQuicVarInt(frame.maxStreamDataStreamId)
+    dst.appendQuicVarInt(frame.maxStreamData)
   of qfkMaxStreams:
-    result.add if frame.maxStreamsBidi: FrameMaxStreamsBidi else: FrameMaxStreamsUni
-    result.appendQuicVarInt(frame.maxStreams)
+    dst.add if frame.maxStreamsBidi: FrameMaxStreamsBidi else: FrameMaxStreamsUni
+    dst.appendQuicVarInt(frame.maxStreams)
   of qfkDataBlocked:
-    result.add FrameDataBlocked
-    result.appendQuicVarInt(frame.dataBlockedLimit)
+    dst.add FrameDataBlocked
+    dst.appendQuicVarInt(frame.dataBlockedLimit)
   of qfkStreamDataBlocked:
-    result.add FrameStreamDataBlocked
-    result.appendQuicVarInt(frame.streamDataBlockedStreamId)
-    result.appendQuicVarInt(frame.streamDataBlockedLimit)
+    dst.add FrameStreamDataBlocked
+    dst.appendQuicVarInt(frame.streamDataBlockedStreamId)
+    dst.appendQuicVarInt(frame.streamDataBlockedLimit)
   of qfkStreamsBlocked:
-    result.add if frame.streamsBlockedBidi: FrameStreamsBlockedBidi else: FrameStreamsBlockedUni
-    result.appendQuicVarInt(frame.streamsBlockedLimit)
+    dst.add if frame.streamsBlockedBidi: FrameStreamsBlockedBidi else: FrameStreamsBlockedUni
+    dst.appendQuicVarInt(frame.streamsBlockedLimit)
   of qfkNewConnectionId:
     if frame.ncidConnectionId.len < 1 or frame.ncidConnectionId.len > 20:
       raise newException(ValueError, "NEW_CONNECTION_ID requires CID length in 1..20")
-    result.add FrameNewConnectionId
-    result.appendQuicVarInt(frame.ncidSequence)
-    result.appendQuicVarInt(frame.ncidRetirePriorTo)
-    result.add byte(frame.ncidConnectionId.len)
-    result.appendBytes(frame.ncidConnectionId)
+    dst.add FrameNewConnectionId
+    dst.appendQuicVarInt(frame.ncidSequence)
+    dst.appendQuicVarInt(frame.ncidRetirePriorTo)
+    dst.add byte(frame.ncidConnectionId.len)
+    dst.appendBytes(frame.ncidConnectionId)
     for i in 0 ..< 16:
-      result.add frame.ncidResetToken[i]
+      dst.add frame.ncidResetToken[i]
   of qfkRetireConnectionId:
-    result.add FrameRetireConnectionId
-    result.appendQuicVarInt(frame.retireCidSequence)
+    dst.add FrameRetireConnectionId
+    dst.appendQuicVarInt(frame.retireCidSequence)
   of qfkPathChallenge:
-    result.add FramePathChallenge
+    dst.add FramePathChallenge
     for i in 0 ..< 8:
-      result.add frame.pathData[i]
+      dst.add frame.pathData[i]
   of qfkPathResponse:
-    result.add FramePathResponse
+    dst.add FramePathResponse
     for i in 0 ..< 8:
-      result.add frame.pathData[i]
+      dst.add frame.pathData[i]
   of qfkConnectionClose:
-    result.add if frame.isApplicationClose: FrameConnectionCloseApplication else: FrameConnectionCloseTransport
-    result.appendQuicVarInt(frame.errorCode)
+    dst.add if frame.isApplicationClose: FrameConnectionCloseApplication else: FrameConnectionCloseTransport
+    dst.appendQuicVarInt(frame.errorCode)
     if not frame.isApplicationClose:
-      result.appendQuicVarInt(frame.frameType)
-    result.appendQuicVarInt(uint64(frame.reason.len))
+      dst.appendQuicVarInt(frame.frameType)
+    dst.appendQuicVarInt(uint64(frame.reason.len))
     for c in frame.reason:
-      result.add byte(c)
+      dst.add byte(c)
   of qfkHandshakeDone:
-    result.add FrameHandshakeDone
+    dst.add FrameHandshakeDone
   of qfkDatagram:
-    result.add (FrameDatagramBase or 0x01'u8)
-    result.appendQuicVarInt(uint64(frame.datagramData.len))
-    result.appendBytes(frame.datagramData)
+    dst.add (FrameDatagramBase or 0x01'u8)
+    dst.appendQuicVarInt(uint64(frame.datagramData.len))
+    dst.appendBytes(frame.datagramData)
+
+proc encodeFrame*(frame: QuicFrame): seq[byte] =
+  result = @[]
+  result.appendFrame(frame)

@@ -21,6 +21,26 @@ type
   EvpCipherCtx = pointer
   EvpCipher = pointer
 
+  CachedCipherKey = object
+    cipher: QuicPacketCipher
+    keyLen: int
+    key: array[32, byte]
+
+  QuicPacketProtectionContextObj = object
+    encryptCtx: EvpCipherCtx
+    decryptCtx: EvpCipherCtx
+    headerCtx: EvpCipherCtx
+    encryptKey: CachedCipherKey
+    decryptKey: CachedCipherKey
+    headerKey: CachedCipherKey
+
+  QuicPacketProtectionContext* = ref QuicPacketProtectionContextObj
+
+  CipherContextLane = enum
+    cclEncrypt
+    cclDecrypt
+    cclHeader
+
 proc EVP_CIPHER_CTX_new(): EvpCipherCtx {.cdecl, dynlib: DLLUtilName, importc.}
 proc EVP_CIPHER_CTX_free(ctx: EvpCipherCtx) {.cdecl, dynlib: DLLUtilName, importc.}
 proc EVP_CIPHER_CTX_ctrl(ctx: EvpCipherCtx, cmd: cint, p1: cint, p2: pointer): cint {.cdecl, dynlib: DLLUtilName, importc.}
@@ -31,6 +51,48 @@ proc EVP_EncryptFinal_ex(ctx: EvpCipherCtx, outBuf: ptr byte, outLen: ptr cint):
 proc EVP_DecryptInit_ex(ctx: EvpCipherCtx, cipher: EvpCipher, engine: pointer, key: ptr byte, iv: ptr byte): cint {.cdecl, dynlib: DLLUtilName, importc.}
 proc EVP_DecryptUpdate(ctx: EvpCipherCtx, outBuf: ptr byte, outLen: ptr cint, inBuf: ptr byte, inLen: cint): cint {.cdecl, dynlib: DLLUtilName, importc.}
 proc EVP_DecryptFinal_ex(ctx: EvpCipherCtx, outBuf: ptr byte, outLen: ptr cint): cint {.cdecl, dynlib: DLLUtilName, importc.}
+
+proc `=destroy`(context: var QuicPacketProtectionContextObj) =
+  if not context.encryptCtx.isNil:
+    EVP_CIPHER_CTX_free(context.encryptCtx)
+  if not context.decryptCtx.isNil:
+    EVP_CIPHER_CTX_free(context.decryptCtx)
+  if not context.headerCtx.isNil:
+    EVP_CIPHER_CTX_free(context.headerCtx)
+
+proc newQuicPacketProtectionContext*(): QuicPacketProtectionContext =
+  QuicPacketProtectionContext()
+
+proc matches(state: CachedCipherKey, cipher: QuicPacketCipher,
+             key: openArray[byte]): bool {.inline.} =
+  if state.keyLen != key.len or state.cipher != cipher:
+    return false
+  for i in 0 ..< key.len:
+    if state.key[i] != key[i]:
+      return false
+  true
+
+proc remember(state: var CachedCipherKey, cipher: QuicPacketCipher,
+              key: openArray[byte]) {.inline.} =
+  state.cipher = cipher
+  state.keyLen = key.len
+  for i in 0 ..< key.len:
+    state.key[i] = key[i]
+
+proc acquireCipherContext(context: QuicPacketProtectionContext,
+                          lane: CipherContextLane): tuple[ctx: EvpCipherCtx, owned: bool] =
+  if context.isNil:
+    result = (EVP_CIPHER_CTX_new(), true)
+  else:
+    let slot = case lane
+      of cclEncrypt: addr context.encryptCtx
+      of cclDecrypt: addr context.decryptCtx
+      of cclHeader: addr context.headerCtx
+    if slot[].isNil:
+      slot[] = EVP_CIPHER_CTX_new()
+    result = (slot[], false)
+  if result.ctx.isNil:
+    raise newException(ValueError, "EVP_CIPHER_CTX_new failed")
 
 proc EVP_aes_128_gcm(): EvpCipher {.cdecl, dynlib: DLLUtilName, importc.}
 proc EVP_aes_256_gcm(): EvpCipher {.cdecl, dynlib: DLLUtilName, importc.}
@@ -69,7 +131,8 @@ proc encryptPacketPayload*(cipher: QuicPacketCipher,
                            key: openArray[byte],
                            iv: openArray[byte],
                            aad: openArray[byte],
-                           plaintext: openArray[byte]): tuple[ciphertext: seq[byte], tag: array[GcmTagLen, byte]] =
+                           plaintext: openArray[byte],
+                           context: QuicPacketProtectionContext = nil): tuple[ciphertext: seq[byte], tag: array[GcmTagLen, byte]] =
   ensureAeadKeyLen(cipher, key)
   if iv.len != AeadNonceLen:
     raise newException(ValueError, "QUIC AEAD IV must be 12 bytes")
@@ -102,18 +165,25 @@ proc encryptPacketPayload*(cipher: QuicPacketCipher,
         result.tag[i] = sealedBytes[cipherLen + i]
       return
 
-  let ctx = EVP_CIPHER_CTX_new()
-  if ctx.isNil:
-    raise newException(ValueError, "EVP_CIPHER_CTX_new failed")
-  defer: EVP_CIPHER_CTX_free(ctx)
+  let (ctx, owned) = acquireCipherContext(context, cclEncrypt)
+  defer:
+    if owned:
+      EVP_CIPHER_CTX_free(ctx)
 
   let evpCipher = selectAeadCipher(cipher)
-  if EVP_EncryptInit_ex(ctx, evpCipher, nil, nil, nil) != 1:
-    raise newException(ValueError, "EVP_EncryptInit_ex(cipher) failed")
-  if EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, iv.len.cint, nil) != 1:
-    raise newException(ValueError, "EVP_CTRL_AEAD_SET_IVLEN failed")
-  if EVP_EncryptInit_ex(ctx, nil, nil, unsafeAddr key[0], unsafeAddr iv[0]) != 1:
-    raise newException(ValueError, "EVP_EncryptInit_ex(key/iv) failed")
+  let reuseKey = not context.isNil and context.encryptKey.matches(cipher, key)
+  if reuseKey:
+    if EVP_EncryptInit_ex(ctx, nil, nil, nil, unsafeAddr iv[0]) != 1:
+      raise newException(ValueError, "EVP_EncryptInit_ex(iv) failed")
+  else:
+    if EVP_EncryptInit_ex(ctx, evpCipher, nil, nil, nil) != 1:
+      raise newException(ValueError, "EVP_EncryptInit_ex(cipher) failed")
+    if EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, iv.len.cint, nil) != 1:
+      raise newException(ValueError, "EVP_CTRL_AEAD_SET_IVLEN failed")
+    if EVP_EncryptInit_ex(ctx, nil, nil, unsafeAddr key[0], unsafeAddr iv[0]) != 1:
+      raise newException(ValueError, "EVP_EncryptInit_ex(key/iv) failed")
+    if not context.isNil:
+      context.encryptKey.remember(cipher, key)
 
   var outLen: cint = 0
   if aad.len > 0:
@@ -138,7 +208,8 @@ proc decryptPacketPayload*(cipher: QuicPacketCipher,
                            iv: openArray[byte],
                            aad: openArray[byte],
                            ciphertext: openArray[byte],
-                           tag: openArray[byte]): seq[byte] =
+                           tag: openArray[byte],
+                           context: QuicPacketProtectionContext = nil): seq[byte] =
   ensureAeadKeyLen(cipher, key)
   if iv.len != AeadNonceLen:
     raise newException(ValueError, "QUIC AEAD IV must be 12 bytes")
@@ -177,18 +248,25 @@ proc decryptPacketPayload*(cipher: QuicPacketCipher,
           result.setLen(int(outLen))
       return
 
-  let ctx = EVP_CIPHER_CTX_new()
-  if ctx.isNil:
-    raise newException(ValueError, "EVP_CIPHER_CTX_new failed")
-  defer: EVP_CIPHER_CTX_free(ctx)
+  let (ctx, owned) = acquireCipherContext(context, cclDecrypt)
+  defer:
+    if owned:
+      EVP_CIPHER_CTX_free(ctx)
 
   let evpCipher = selectAeadCipher(cipher)
-  if EVP_DecryptInit_ex(ctx, evpCipher, nil, nil, nil) != 1:
-    raise newException(ValueError, "EVP_DecryptInit_ex(cipher) failed")
-  if EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, iv.len.cint, nil) != 1:
-    raise newException(ValueError, "EVP_CTRL_AEAD_SET_IVLEN failed")
-  if EVP_DecryptInit_ex(ctx, nil, nil, unsafeAddr key[0], unsafeAddr iv[0]) != 1:
-    raise newException(ValueError, "EVP_DecryptInit_ex(key/iv) failed")
+  let reuseKey = not context.isNil and context.decryptKey.matches(cipher, key)
+  if reuseKey:
+    if EVP_DecryptInit_ex(ctx, nil, nil, nil, unsafeAddr iv[0]) != 1:
+      raise newException(ValueError, "EVP_DecryptInit_ex(iv) failed")
+  else:
+    if EVP_DecryptInit_ex(ctx, evpCipher, nil, nil, nil) != 1:
+      raise newException(ValueError, "EVP_DecryptInit_ex(cipher) failed")
+    if EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_IVLEN, iv.len.cint, nil) != 1:
+      raise newException(ValueError, "EVP_CTRL_AEAD_SET_IVLEN failed")
+    if EVP_DecryptInit_ex(ctx, nil, nil, unsafeAddr key[0], unsafeAddr iv[0]) != 1:
+      raise newException(ValueError, "EVP_DecryptInit_ex(key/iv) failed")
+    if not context.isNil:
+      context.decryptKey.remember(cipher, key)
 
   var outLen: cint = 0
   if aad.len > 0:
@@ -201,7 +279,7 @@ proc decryptPacketPayload*(cipher: QuicPacketCipher,
                          unsafeAddr ciphertext[0], ciphertext.len.cint) != 1:
       raise newException(ValueError, "EVP_DecryptUpdate(ciphertext) failed")
 
-  var tagBuf = newSeq[byte](GcmTagLen)
+  var tagBuf: array[GcmTagLen, byte]
   for i in 0 ..< GcmTagLen:
     tagBuf[i] = tag[i]
   if EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, GcmTagLen.cint, unsafeAddr tagBuf[0]) != 1:
@@ -214,22 +292,31 @@ proc decryptPacketPayload*(cipher: QuicPacketCipher,
 proc headerProtectionMaskAes*(hpKey: openArray[byte],
                               sample: openArray[byte],
                               ecbCipher: EvpCipher,
-                              expectedKeyLen: int): array[5, byte] =
+                              expectedKeyLen: int,
+                              context: QuicPacketProtectionContext = nil): array[5, byte] =
   if hpKey.len != expectedKeyLen:
     raise newException(ValueError, "AES HP key has invalid length for selected QUIC packet cipher")
   if sample.len < 16:
     raise newException(ValueError, "HP sample must be at least 16 bytes")
 
-  let ctx = EVP_CIPHER_CTX_new()
-  if ctx.isNil:
-    raise newException(ValueError, "EVP_CIPHER_CTX_new failed")
-  defer: EVP_CIPHER_CTX_free(ctx)
+  let (ctx, owned) = acquireCipherContext(context, cclHeader)
+  defer:
+    if owned:
+      EVP_CIPHER_CTX_free(ctx)
 
-  if EVP_EncryptInit_ex(ctx, ecbCipher, nil, unsafeAddr hpKey[0], nil) != 1:
-    raise newException(ValueError, "EVP_EncryptInit_ex(ECB) failed")
-  discard EVP_CIPHER_CTX_set_padding(ctx, 0)
+  let cipher = if expectedKeyLen == 16: qpcAes128Gcm else: qpcAes256Gcm
+  let reuseKey = not context.isNil and context.headerKey.matches(cipher, hpKey)
+  if reuseKey:
+    if EVP_EncryptInit_ex(ctx, nil, nil, nil, nil) != 1:
+      raise newException(ValueError, "EVP_EncryptInit_ex(ECB reuse) failed")
+  else:
+    if EVP_EncryptInit_ex(ctx, ecbCipher, nil, unsafeAddr hpKey[0], nil) != 1:
+      raise newException(ValueError, "EVP_EncryptInit_ex(ECB) failed")
+    discard EVP_CIPHER_CTX_set_padding(ctx, 0)
+    if not context.isNil:
+      context.headerKey.remember(cipher, hpKey)
 
-  var outBlock = newSeq[byte](16)
+  var outBlock: array[16, byte]
   var outLen: cint = 0
   if EVP_EncryptUpdate(ctx, unsafeAddr outBlock[0], addr outLen, unsafeAddr sample[0], 16) != 1:
     raise newException(ValueError, "EVP_EncryptUpdate(HP sample) failed")
@@ -241,7 +328,9 @@ proc headerProtectionMaskAes*(hpKey: openArray[byte],
   for i in 0 ..< 5:
     result[i] = outBlock[i]
 
-proc headerProtectionMaskChacha20(hpKey: openArray[byte], sample: openArray[byte]): array[5, byte] =
+proc headerProtectionMaskChacha20(hpKey: openArray[byte],
+                                  sample: openArray[byte],
+                                  context: QuicPacketProtectionContext = nil): array[5, byte] =
   if hpKey.len != 32:
     raise newException(ValueError, "CHACHA20 HP key must be 32 bytes")
   if sample.len < 16:
@@ -257,21 +346,29 @@ proc headerProtectionMaskChacha20(hpKey: openArray[byte], sample: openArray[byte
     ) != 1:
       raise newException(ValueError, "BoringSSL CHACHA20 header protection failed")
   else:
-    let ctx = EVP_CIPHER_CTX_new()
-    if ctx.isNil:
-      raise newException(ValueError, "EVP_CIPHER_CTX_new failed")
-    defer: EVP_CIPHER_CTX_free(ctx)
+    let (ctx, owned) = acquireCipherContext(context, cclHeader)
+    defer:
+      if owned:
+        EVP_CIPHER_CTX_free(ctx)
 
-    var iv = newSeq[byte](16)
+    var iv: array[16, byte]
     for i in 0 ..< 16:
       iv[i] = sample[i]
 
-    if EVP_EncryptInit_ex(ctx, EVP_chacha20(), nil, unsafeAddr hpKey[0], unsafeAddr iv[0]) != 1:
-      raise newException(ValueError, "EVP_EncryptInit_ex(CHACHA20) failed")
-    discard EVP_CIPHER_CTX_set_padding(ctx, 0)
+    let reuseKey = not context.isNil and
+      context.headerKey.matches(qpcChaCha20Poly1305, hpKey)
+    if reuseKey:
+      if EVP_EncryptInit_ex(ctx, nil, nil, nil, unsafeAddr iv[0]) != 1:
+        raise newException(ValueError, "EVP_EncryptInit_ex(CHACHA20 IV) failed")
+    else:
+      if EVP_EncryptInit_ex(ctx, EVP_chacha20(), nil, unsafeAddr hpKey[0], unsafeAddr iv[0]) != 1:
+        raise newException(ValueError, "EVP_EncryptInit_ex(CHACHA20) failed")
+      discard EVP_CIPHER_CTX_set_padding(ctx, 0)
+      if not context.isNil:
+        context.headerKey.remember(qpcChaCha20Poly1305, hpKey)
 
     var zeros = [0'u8, 0, 0, 0, 0]
-    var outBytes = newSeq[byte](5)
+    var outBytes: array[5, byte]
     var outLen: cint = 0
     if EVP_EncryptUpdate(ctx, unsafeAddr outBytes[0], addr outLen, unsafeAddr zeros[0], 5) != 1:
       raise newException(ValueError, "EVP_EncryptUpdate(CHACHA20 HP sample) failed")
@@ -285,14 +382,15 @@ proc headerProtectionMaskChacha20(hpKey: openArray[byte], sample: openArray[byte
 
 proc headerProtectionMask*(cipher: QuicPacketCipher,
                            hpKey: openArray[byte],
-                           sample: openArray[byte]): array[5, byte] =
+                           sample: openArray[byte],
+                           context: QuicPacketProtectionContext = nil): array[5, byte] =
   case cipher
   of qpcAes128Gcm:
-    headerProtectionMaskAes(hpKey, sample, EVP_aes_128_ecb(), 16)
+    headerProtectionMaskAes(hpKey, sample, EVP_aes_128_ecb(), 16, context)
   of qpcAes256Gcm:
-    headerProtectionMaskAes(hpKey, sample, EVP_aes_256_ecb(), 32)
+    headerProtectionMaskAes(hpKey, sample, EVP_aes_256_ecb(), 32, context)
   of qpcChaCha20Poly1305:
-    headerProtectionMaskChacha20(hpKey, sample)
+    headerProtectionMaskChacha20(hpKey, sample, context)
 
 proc makeNonce*(baseIv: openArray[byte], packetNumber: uint64): array[AeadNonceLen, byte] =
   ## QUIC nonce = IV XOR packet_number (packet number left-padded to IV length).

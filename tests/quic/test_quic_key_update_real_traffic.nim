@@ -22,25 +22,39 @@ block testKeyPhaseFlipOn1RttTraffic:
                   0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30]
   client.setLevelWriteSecret(qelApplication, secret0)
   server.setLevelReadSecret(qelApplication, secret0)
+  let reverseSecret0 = @[0x41'u8, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48,
+                         0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F, 0x50]
+  server.setLevelWriteSecret(qelApplication, reverseSecret0)
+  client.setLevelReadSecret(qelApplication, reverseSecret0)
 
   let firstPkt = client.encodeProtectedPacket(qptShort, @[QuicFrame(kind: qfkPing)])
   let firstDecoded = server.decodeProtectedPacket(firstPkt)
   doAssert not firstDecoded.header.keyPhase
 
   let writeKeyBefore = client.levelWriteKeys[2].key
+  let headerProtectionKeyBefore = client.levelWriteKeys[2].hp
   client.rotate1RttKeyPhase()
   doAssert client.levelWriteKeys[2].key != writeKeyBefore,
     "rotate1RttKeyPhase should derive fresh 1-RTT write keys"
+  doAssert client.levelWriteKeys[2].hp == headerProtectionKeyBefore,
+    "QUIC key updates must retain the header protection key"
 
   let secondPkt = client.encodeProtectedPacket(qptShort, @[QuicFrame(kind: qfkPing)])
   let secondDecoded = server.decodeProtectedPacket(secondPkt)
   doAssert secondDecoded.header.keyPhase
+  doAssert server.oneRttKeyPhase,
+    "receiver must confirm a peer key update on its sending keys"
   var sawPing = false
   for f in secondDecoded.frames:
     if f.kind == qfkPing:
       sawPing = true
       break
   doAssert sawPing
+
+  let confirmationPkt = server.encodeProtectedPacket(
+    qptShort, @[QuicFrame(kind: qfkPing)])
+  let confirmationDecoded = client.decodeProtectedPacket(confirmationPkt)
+  doAssert confirmationDecoded.header.keyPhase
 
   # A reordered packet from the previous key phase should still decrypt
   # via the retained previous read-key window.
@@ -52,6 +66,17 @@ block testKeyPhaseFlipOn1RttTraffic:
       sawLatePing = true
       break
   doAssert sawLatePing
+
+  # A subsequent update must work after the first has been confirmed.
+  client.rotate1RttKeyPhase()
+  let thirdPkt = client.encodeProtectedPacket(
+    qptShort, @[QuicFrame(kind: qfkPing)])
+  let thirdDecoded = server.decodeProtectedPacket(thirdPkt)
+  doAssert not thirdDecoded.header.keyPhase
+  doAssert not server.oneRttKeyPhase
+  let secondConfirmation = server.encodeProtectedPacket(
+    qptShort, @[QuicFrame(kind: qfkPing)])
+  doAssert not client.decodeProtectedPacket(secondConfirmation).header.keyPhase
 
   echo "PASS: QUIC 1-RTT key update key-phase traffic decode"
 

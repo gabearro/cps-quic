@@ -51,4 +51,58 @@ block testDuplicatePacketDroppedButReorderedPacketAccepted:
   doAssert ack.firstAckRange == 1'u64
   echo "PASS: QUIC duplicate packet suppression preserves reordered packets"
 
+block testAckOnlyPacketDoesNotElicitAck:
+  let conn = newQuicConnection(
+    role = qcrServer,
+    localConnId = @[0xC1'u8],
+    peerConnId = @[0xD1'u8],
+    peerAddress = "127.0.0.1",
+    peerPort = 4433
+  )
+  conn.onPacketReceived(QuicPacket(
+    header: QuicPacketHeader(packetType: qptShort),
+    packetNumber: 1'u64,
+    frames: @[QuicFrame(
+      kind: qfkAck,
+      largestAcked: 0'u64,
+      ackDelay: 0'u64,
+      firstAckRange: 0'u64,
+      extraRanges: @[]
+    )]
+  ))
+  doAssert conn.consumePendingAcks(qpnsApplication).len == 0,
+    "ACK-only packets must not elicit ACKs"
+  echo "PASS: QUIC ACK-only packets do not create ACK loops"
+
+block testApplicationAcksUseTwoPacketDelayedPolicy:
+  let conn = newQuicConnection(
+    role = qcrServer,
+    localConnId = @[0x35'u8],
+    peerConnId = @[0x36'u8],
+    peerAddress = "127.0.0.1",
+    peerPort = 4433
+  )
+  let first = QuicPacket(
+    header: QuicPacketHeader(packetType: qptShort),
+    packetNumber: 11'u64,
+    frames: @[QuicFrame(kind: qfkPing)]
+  )
+  conn.onPacketReceived(first)
+  doAssert conn.consumeStandaloneAcks(qpnsApplication, 0'i64).len == 0,
+    "the first application packet should wait for ACK piggybacking"
+
+  var second = first
+  second.packetNumber = 12'u64
+  conn.onPacketReceived(second)
+  let acks = conn.consumeStandaloneAcks(qpnsApplication, 0'i64)
+  doAssert acks.len == 2,
+    "the second application packet must trigger the delayed ACK"
+
+  var isolated = first
+  isolated.packetNumber = 13'u64
+  conn.onPacketReceived(isolated)
+  doAssert conn.consumeStandaloneAcks(qpnsApplication, high(int64)).len == 1,
+    "an isolated application packet must be ACKed by max_ack_delay"
+  echo "PASS: QUIC application ACKs use two-packet/max-delay policy"
+
 echo "All QUIC duplicate packet suppression tests passed"

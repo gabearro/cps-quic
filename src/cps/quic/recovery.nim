@@ -105,10 +105,15 @@ proc onPersistentCongestion*(st: var QuicRecoveryState) =
   st.congestionWindow = 2 * st.maxDatagramSize
   st.bytesInFlight = min(st.bytesInFlight, st.congestionWindow)
 
-proc currentPtoMicros*(st: QuicRecoveryState): int64 =
+proc currentPtoMicros*(st: QuicRecoveryState,
+                       maxAckDelayMicros: int64 = 0): int64 =
   let srtt = if st.smoothedRttMicros > 0: st.smoothedRttMicros else: QuicInitialRttMicros
   let rttVar = if st.rttVarMicros > 0: st.rttVarMicros else: QuicInitialRttMicros div 2
-  let base = srtt + max(4 * rttVar, QuicGranularityMicros)
+  # RFC 9002 section 6.2.1 includes the peer's max_ack_delay for
+  # application-data PTO. Handshake packet-number spaces pass zero because
+  # their ACKs are not delayed. Apply exponential backoff to the full period.
+  let base = srtt + max(4 * rttVar, QuicGranularityMicros) +
+    max(0'i64, maxAckDelayMicros)
   let pto = max(base shl st.ptoCount, QuicMinPtoMicros)
   pto
 
