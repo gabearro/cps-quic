@@ -61,6 +61,7 @@ proc `=destroy`(context: var QuicPacketProtectionContextObj) =
     EVP_CIPHER_CTX_free(context.headerCtx)
 
 proc newQuicPacketProtectionContext*(): QuicPacketProtectionContext =
+  ## Create a new QUIC packet protection context.
   QuicPacketProtectionContext()
 
 proc matches(state: CachedCipherKey, cipher: QuicPacketCipher,
@@ -103,11 +104,13 @@ when not defined(useBoringSSL):
   proc EVP_chacha20(): EvpCipher {.cdecl, dynlib: DLLUtilName, importc.}
 
 proc keyLenForCipher*(cipher: QuicPacketCipher): int {.inline.} =
+  ## Return the traffic-key length required by the cipher.
   case cipher
   of qpcAes128Gcm: 16
   of qpcAes256Gcm, qpcChaCha20Poly1305: 32
 
 proc hpKeyLenForCipher*(cipher: QuicPacketCipher): int {.inline.} =
+  ## Return the header-protection key length required by the cipher.
   case cipher
   of qpcAes128Gcm: 16
   of qpcAes256Gcm, qpcChaCha20Poly1305: 32
@@ -133,6 +136,7 @@ proc encryptPacketPayload*(cipher: QuicPacketCipher,
                            aad: openArray[byte],
                            plaintext: openArray[byte],
                            context: QuicPacketProtectionContext = nil): tuple[ciphertext: seq[byte], tag: array[GcmTagLen, byte]] =
+  ## Encrypt packet payload with the configured packet protection state.
   ensureAeadKeyLen(cipher, key)
   if iv.len != AeadNonceLen:
     raise newException(ValueError, "QUIC AEAD IV must be 12 bytes")
@@ -210,6 +214,7 @@ proc decryptPacketPayload*(cipher: QuicPacketCipher,
                            ciphertext: openArray[byte],
                            tag: openArray[byte],
                            context: QuicPacketProtectionContext = nil): seq[byte] =
+  ## Decrypt and authenticate packet payload.
   ensureAeadKeyLen(cipher, key)
   if iv.len != AeadNonceLen:
     raise newException(ValueError, "QUIC AEAD IV must be 12 bytes")
@@ -294,6 +299,7 @@ proc headerProtectionMaskAes*(hpKey: openArray[byte],
                               ecbCipher: EvpCipher,
                               expectedKeyLen: int,
                               context: QuicPacketProtectionContext = nil): array[5, byte] =
+  ## Derive a QUIC header-protection mask with AES.
   if hpKey.len != expectedKeyLen:
     raise newException(ValueError, "AES HP key has invalid length for selected QUIC packet cipher")
   if sample.len < 16:
@@ -384,6 +390,7 @@ proc headerProtectionMask*(cipher: QuicPacketCipher,
                            hpKey: openArray[byte],
                            sample: openArray[byte],
                            context: QuicPacketProtectionContext = nil): array[5, byte] =
+  ## Derive the QUIC header-protection mask for a packet sample.
   case cipher
   of qpcAes128Gcm:
     headerProtectionMaskAes(hpKey, sample, EVP_aes_128_ecb(), 16, context)
@@ -409,12 +416,14 @@ proc makeNonce*(baseIv: openArray[byte], packetNumber: uint64): array[AeadNonceL
 
 proc encryptAes128Gcm*(key: openArray[byte], iv: openArray[byte],
                        aad: openArray[byte], plaintext: openArray[byte]): tuple[ciphertext: seq[byte], tag: array[GcmTagLen, byte]] =
+  ## Encrypt aes128 gcm with the configured packet protection state.
   encryptPacketPayload(qpcAes128Gcm, key, iv, aad, plaintext)
 
 proc decryptAes128Gcm*(key: openArray[byte], iv: openArray[byte],
                        aad: openArray[byte],
                        ciphertext: openArray[byte],
                        tag: openArray[byte]): seq[byte] =
+  ## Decrypt and authenticate aes128 gcm.
   decryptPacketPayload(qpcAes128Gcm, key, iv, aad, ciphertext, tag)
 
 proc headerProtectionMaskAes128*(hpKey: openArray[byte], sample: openArray[byte]): array[5, byte] =

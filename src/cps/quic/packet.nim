@@ -93,6 +93,7 @@ proc packetTypeToBits(packetType: QuicPacketType): byte =
   of qptShort: 0'u8
 
 proc parsePacketHeader*(data: openArray[byte], offset: var int): QuicPacketHeader =
+  ## Parse packet header from QUIC wire data.
   if offset >= data.len:
     raise newException(ValueError, "packet header decode: empty input")
 
@@ -213,6 +214,7 @@ proc encodePacketHeader*(header: QuicPacketHeader,
     result.appendQuicVarInt(uint64(fullLen))
 
 proc packetTypeToSpace*(packetType: QuicPacketType): QuicPacketNumberSpace =
+  ## Map a QUIC packet type to its packet-number space.
   case packetType
   of qptInitial: qpnsInitial
   of qptHandshake: qpnsHandshake
@@ -221,12 +223,14 @@ proc packetTypeToSpace*(packetType: QuicPacketType): QuicPacketNumberSpace =
     raise newException(ValueError, "Retry and Version Negotiation packets do not have a packet number space")
 
 proc spaceToEncryptionLevel*(space: QuicPacketNumberSpace): QuicEncryptionLevel =
+  ## Map a packet-number space to its TLS encryption level.
   case space
   of qpnsInitial: qelInitial
   of qpnsHandshake: qelHandshake
   of qpnsApplication: qelApplication
 
 proc describePacketType*(packetType: QuicPacketType): string =
+  ## Return a readable description of packet type.
   case packetType
   of qptVersionNegotiation: "Version Negotiation"
   of qptInitial: "Initial"
@@ -295,6 +299,7 @@ proc parseVersionNegotiationPacket*(data: openArray[byte]): tuple[
     supportedVersions: versions
   )
 
+## Encode version negotiation packet into its QUIC wire representation.
 proc encodeVersionNegotiationPacket*(sourceConnId: openArray[byte],
                                      destinationConnId: openArray[byte],
                                      supportedVersions: openArray[uint32],
@@ -376,6 +381,7 @@ proc constantTimeEq(a, b: openArray[byte]): bool =
     diff = diff or (a[i] xor b[i])
   diff == 0
 
+## Encode retry packet into its QUIC wire representation.
 proc encodeRetryPacket*(version: uint32,
                         destinationConnId: openArray[byte],
                         sourceConnId: openArray[byte],
@@ -420,6 +426,7 @@ proc encodeRetryPacket*(version: uint32,
     result.add tag[i]
 
 proc parseRetryPacket*(data: openArray[byte]): QuicRetryPacket =
+  ## Parse retry packet from QUIC wire data.
   if data.len < 1 + 4 + 1 + 1 + RetryIntegrityTagLen:
     raise newException(ValueError, "Retry packet too short")
 
@@ -506,6 +513,7 @@ proc generateStatelessReset*(resetToken: openArray[byte], totalLen: int = 43): s
     result[totalLen - StatelessResetTokenLen + i] = resetToken[i]
 
 proc isStatelessResetCandidate*(datagram: openArray[byte], resetToken: openArray[byte]): bool =
+  ## Return whether the datagram could contain a QUIC stateless reset.
   if datagram.len < StatelessResetMinLen:
     return false
   if resetToken.len != StatelessResetTokenLen:

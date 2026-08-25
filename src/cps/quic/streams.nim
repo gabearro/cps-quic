@@ -46,18 +46,22 @@ type
     recvOutOfOrder*: Table[uint64, seq[byte]]
 
 proc isClientInitiatedStream*(streamId: uint64): bool {.inline.} =
+  ## Return whether the QUIC stream was initiated by the client.
   (streamId and 0x1'u64) == 0'u64
 
 proc isBidirectionalStream*(streamId: uint64): bool {.inline.} =
+  ## Return whether the QUIC stream is bidirectional.
   (streamId and 0x2'u64) == 0'u64
 
 proc streamDirection*(streamId: uint64): QuicStreamDirection {.inline.} =
+  ## Return the direction encoded in a QUIC stream ID.
   if isBidirectionalStream(streamId): qsdBidirectional else: qsdUnidirectional
 
 proc newQuicStream*(streamId: uint64,
                     localRole: QuicStreamEndpointRole,
                     sendWindowLimit: uint64 = 256 * 1024'u64,
                     recvWindowLimit: uint64 = 256 * 1024'u64): QuicStream =
+  ## Create a new QUIC stream.
   let initiatedByClient = isClientInitiatedStream(streamId)
   let localInitiated =
     (localRole == qserClient and initiatedByClient) or
@@ -84,26 +88,31 @@ proc newQuicStream*(streamId: uint64,
   )
 
 proc canSend*(s: QuicStream): bool =
+  ## Return whether this endpoint may send on the QUIC stream.
   if s.direction == qsdBidirectional:
     return true
   s.localInitiated
 
 proc canReceive*(s: QuicStream): bool =
+  ## Return whether this endpoint may receive on the QUIC stream.
   if s.direction == qsdBidirectional:
     return true
   not s.localInitiated
 
 proc sendCreditRemaining*(s: QuicStream): uint64 =
+  ## Send credit remaining through the active transport.
   if s.sendOffset >= s.sendWindowLimit:
     return 0
   s.sendWindowLimit - s.sendOffset
 
 proc recvCreditRemaining*(s: QuicStream): uint64 =
+  ## Receive credit remaining from the active transport.
   if s.recvOffset >= s.recvWindowLimit:
     return 0
   s.recvWindowLimit - s.recvOffset
 
 proc appendSendData*(s: QuicStream, data: openArray[byte]) =
+  ## Append bytes to the stream send buffer.
   if not s.canSend():
     raise newException(ValueError, "stream is receive-only for local endpoint")
   if data.len > 0:
@@ -112,6 +121,7 @@ proc appendSendData*(s: QuicStream, data: openArray[byte]) =
       s.sendState = qssSend
 
 proc nextSendChunk*(s: QuicStream, maxLen: int): tuple[offset: uint64, payload: seq[byte], fin: bool] =
+  ## Return the next contiguous chunk ready to send on the stream.
   if maxLen <= 0:
     return (offset: s.sendOffset, payload: @[], fin: false)
   if s.sendBuffer.len == 0:
@@ -137,16 +147,19 @@ proc nextSendChunk*(s: QuicStream, maxLen: int): tuple[offset: uint64, payload: 
     s.sendState = qssDataSent
 
 proc markFinPlanned*(s: QuicStream) =
+  ## Mark fin planned in the current protocol state.
   s.sendFinalSizeKnown = true
   s.sendFinalSize = s.sendOffset + uint64(s.sendBuffer.len)
 
 proc markSendAcked*(s: QuicStream, ackedOffsetExclusive: uint64) =
+  ## Mark send acked in the current protocol state.
   if ackedOffsetExclusive > s.sendAckedOffset:
     s.sendAckedOffset = min(ackedOffsetExclusive, s.sendOffset)
   if s.sendFinalSizeKnown and s.sendAckedOffset >= s.sendFinalSize:
     s.sendState = qssDataRecvd
 
 proc pushRecvData*(s: QuicStream, offset: uint64, payload: openArray[byte], fin: bool) =
+  ## Insert received bytes at their stream offset.
   if not s.canReceive():
     raise newException(ValueError, "stream is send-only for local endpoint")
   let endOffset = offset + uint64(payload.len)
@@ -204,6 +217,7 @@ proc pushRecvData*(s: QuicStream, offset: uint64, payload: openArray[byte], fin:
       s.recvState = qrsSizeKnown
 
 proc popRecvData*(s: QuicStream, maxLen: int): seq[byte] =
+  ## Drain contiguous bytes from the stream receive buffer.
   if maxLen <= 0 or s.recvBuffer.len == 0:
     return @[]
   let n = min(maxLen, s.recvBuffer.len)
@@ -218,6 +232,7 @@ proc popRecvData*(s: QuicStream, maxLen: int): seq[byte] =
     s.recvState = qrsDataRecvd
 
 proc updateSendWindowLimit*(s: QuicStream, newLimit: uint64) =
+  ## Update send window limit from the supplied state.
   s.sendWindowLimit = max(s.sendWindowLimit, newLimit)
 
 proc clampSendWindowLimit*(s: QuicStream, newLimit: uint64) =
@@ -226,4 +241,5 @@ proc clampSendWindowLimit*(s: QuicStream, newLimit: uint64) =
   s.sendWindowLimit = max(s.sendOffset, newLimit)
 
 proc updateRecvWindowLimit*(s: QuicStream, newLimit: uint64) =
+  ## Update recv window limit from the supplied state.
   s.recvWindowLimit = max(s.recvWindowLimit, newLimit)

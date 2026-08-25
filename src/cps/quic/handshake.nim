@@ -74,6 +74,7 @@ proc ingestCrypto*(conn: QuicConnection,
 
 proc newQuicHandshakeContext*(localTransportParameters: QuicTransportParameters,
                               boundConn: QuicConnection = nil): QuicHandshakeContext =
+  ## Create a new QUIC handshake context.
   QuicHandshakeContext(
     boundConn: boundConn,
     localTransportParameters: localTransportParameters,
@@ -98,6 +99,7 @@ proc newQuicHandshakeContext*(localTransportParameters: QuicTransportParameters,
   )
 
 proc queueCryptoData*(ctx: QuicHandshakeContext, level: QuicEncryptionLevel, data: openArray[byte], outgoing: bool) =
+  ## Queue crypto data for later processing.
   if data.len == 0:
     return
   case level
@@ -118,6 +120,7 @@ proc queueCryptoData*(ctx: QuicHandshakeContext, level: QuicEncryptionLevel, dat
       ctx.incomingCryptoApplication.add data
 
 proc takeCryptoData*(ctx: QuicHandshakeContext, level: QuicEncryptionLevel, outgoing: bool): seq[byte] =
+  ## Drain handshake CRYPTO bytes ready for transmission.
   case level
   of qelInitial:
     if outgoing:
@@ -142,6 +145,7 @@ proc takeCryptoData*(ctx: QuicHandshakeContext, level: QuicEncryptionLevel, outg
       ctx.incomingCryptoApplication = @[]
 
 proc setReadSecret*(ctx: QuicHandshakeContext, level: QuicEncryptionLevel, secret: openArray[byte]) =
+  ## Install a TLS read secret for the encryption level.
   if not ctx.isNil and not ctx.boundConn.isNil:
     ctx.boundConn.setLevelReadSecret(level, secret)
   case level
@@ -153,6 +157,7 @@ proc setReadSecret*(ctx: QuicHandshakeContext, level: QuicEncryptionLevel, secre
     ctx.readSecretApplication = @secret
 
 proc setWriteSecret*(ctx: QuicHandshakeContext, level: QuicEncryptionLevel, secret: openArray[byte]) =
+  ## Install a TLS write secret for the encryption level.
   if not ctx.isNil and not ctx.boundConn.isNil:
     ctx.boundConn.setLevelWriteSecret(level, secret)
   case level
@@ -164,6 +169,7 @@ proc setWriteSecret*(ctx: QuicHandshakeContext, level: QuicEncryptionLevel, secr
     ctx.writeSecretApplication = @secret
 
 proc setPeerTransportParameters*(ctx: QuicHandshakeContext, raw: openArray[byte]) =
+  ## Store the peer's decoded QUIC transport parameters.
   ctx.peerTransportParametersRaw = @raw
   ctx.peerTransportParametersDecoded = decodeTransportParameters(raw)
   ctx.peerTransportParametersReady = true
@@ -295,6 +301,7 @@ when defined(useBoringSSL):
     quicMethodInitialized = true
 
   proc attachQuicTls*(ssl: SslPtr, ctx: QuicHandshakeContext): bool =
+    ## Attach the TLS state used by the QUIC handshake.
     ensureQuicMethod()
     if ssl.isNil or ctx.isNil:
       return false
@@ -308,6 +315,7 @@ when defined(useBoringSSL):
     true
 
   proc detachQuicTls*(ssl: SslPtr) =
+    ## Detach and return the TLS state used by the QUIC handshake.
     if ssl.isNil:
       return
     let k = cast[uint](ssl)
@@ -315,6 +323,7 @@ when defined(useBoringSSL):
       handshakeContexts.del(k)
 
   proc provideCryptoDataToTls*(ssl: SslPtr, level: QuicEncryptionLevel, data: openArray[byte]): bool =
+    ## Feed received QUIC CRYPTO bytes into TLS.
     if ssl.isNil:
       return false
     let lvl = case level
@@ -326,6 +335,7 @@ when defined(useBoringSSL):
     SSL_provide_quic_data(ssl, lvl, unsafeAddr data[0], data.len.csize_t) == 1
 
   proc readPeerTransportParametersFromTls*(ssl: SslPtr, ctx: QuicHandshakeContext) =
+    ## Read and decode the peer's QUIC transport parameters from TLS.
     if ssl.isNil or ctx.isNil:
       return
     if ctx.peerTransportParametersProcessed:
@@ -346,18 +356,22 @@ else:
     SslPtr* = pointer
 
   proc attachQuicTls*(ssl: SslPtr, ctx: QuicHandshakeContext): bool =
+    ## Attach the TLS state used by the QUIC handshake.
     discard ssl
     not ctx.isNil
 
   proc detachQuicTls*(ssl: SslPtr) =
+    ## Detach and return the TLS state used by the QUIC handshake.
     discard ssl
 
   proc provideCryptoDataToTls*(ssl: SslPtr, level: QuicEncryptionLevel, data: openArray[byte]): bool =
+    ## Feed received QUIC CRYPTO bytes into TLS.
     discard ssl
     discard level
     discard data
     false
 
   proc readPeerTransportParametersFromTls*(ssl: SslPtr, ctx: QuicHandshakeContext) =
+    ## Read and decode the peer's QUIC transport parameters from TLS.
     discard ssl
     discard ctx

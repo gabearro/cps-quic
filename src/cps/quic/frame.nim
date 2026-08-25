@@ -56,6 +56,7 @@ proc parsePathData(data: openArray[byte], offset: var int): array[8, byte] =
   offset += 8
 
 proc parseFrame*(data: openArray[byte], offset: var int): QuicFrame =
+  ## Parse frame from its encoded representation.
   if offset >= data.len:
     raise newException(ValueError, "frame decode: truncated input")
 
@@ -260,6 +261,7 @@ proc parseFrame*(data: openArray[byte], offset: var int): QuicFrame =
   raise newException(ValueError, "unsupported QUIC frame type: 0x" & toHex(t.int, 2))
 
 proc appendFrame*(dst: var seq[byte], frame: QuicFrame) =
+  ## Append a frame to a QUIC packet payload.
   case frame.kind
   of qfkPadding:
     dst.add FramePadding
@@ -362,5 +364,6 @@ proc appendFrame*(dst: var seq[byte], frame: QuicFrame) =
     dst.appendBytes(frame.datagramData)
 
 proc encodeFrame*(frame: QuicFrame): seq[byte] =
+  ## Encode frame into its wire representation.
   result = @[]
   result.appendFrame(frame)

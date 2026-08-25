@@ -42,53 +42,65 @@ type
     flushFlight*: SslQuicFlushFlightCb
     sendAlert*: SslQuicSendAlertCb
 
+## Expose the native `SSL_CTX_set_quic_method` binding used by the TLS transport.
 proc SSL_CTX_set_quic_method*(ctx: SslCtx,
                               quicMethod: ptr SslQuicMethod): cint
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_set_quic_method` binding used by the TLS transport.
 proc SSL_set_quic_method*(ssl: SslPtr,
                           quicMethod: ptr SslQuicMethod): cint
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_set_quic_transport_params` binding used by the TLS transport.
 proc SSL_set_quic_transport_params*(ssl: SslPtr,
                                     params: ptr uint8,
                                     paramsLen: csize_t): cint
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_get_peer_quic_transport_params` binding used by the TLS transport.
 proc SSL_get_peer_quic_transport_params*(ssl: SslPtr,
                                          outParams: ptr ptr uint8,
                                          outLen: ptr csize_t)
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_provide_quic_data` binding used by the TLS transport.
 proc SSL_provide_quic_data*(ssl: SslPtr,
                             level: SslEncryptionLevel,
                             data: ptr uint8,
                             dataLen: csize_t): cint
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_process_quic_post_handshake` binding used by the TLS transport.
 proc SSL_process_quic_post_handshake*(ssl: SslPtr): cint
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_quic_read_level` binding used by the TLS transport.
 proc SSL_quic_read_level*(ssl: SslPtr): SslEncryptionLevel
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_quic_write_level` binding used by the TLS transport.
 proc SSL_quic_write_level*(ssl: SslPtr): SslEncryptionLevel
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_quic_max_handshake_flight_len` binding used by the TLS transport.
 proc SSL_quic_max_handshake_flight_len*(ssl: SslPtr,
                                         level: SslEncryptionLevel): csize_t
   {.cdecl, dynlib: DLLSSLName, importc.}
 
+## Expose the native `SSL_CIPHER_get_id` binding used by the TLS transport.
 proc SSL_CIPHER_get_id*(cipher: ptr SslCipher): culong
   {.cdecl, dynlib: DLLSSLName, importc.}
 
 proc quicLevelFromSpace*(space: QuicPacketNumberSpace): SslEncryptionLevel {.inline.} =
+  ## Expose the native `quicLevelFromSpace` binding used by the TLS transport.
   case space
   of qpnsInitial: selInitial
   of qpnsHandshake: selHandshake
   of qpnsApplication: selApplication
 
 proc spaceFromQuicLevel*(level: SslEncryptionLevel): QuicPacketNumberSpace =
+  ## Expose the native `spaceFromQuicLevel` binding used by the TLS transport.
   case level
   of selInitial: qpnsInitial
   of selHandshake: qpnsHandshake

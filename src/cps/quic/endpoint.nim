@@ -249,6 +249,7 @@ proc defaultResetSecret(): seq[byte] =
   secureRandomBytes(32)
 
 proc defaultQuicEndpointConfig*(): QuicEndpointConfig =
+  ## Return the default QUIC endpoint config.
   QuicEndpointConfig(
     versions: @[qv1, qv2],
     tlsCertFile: "",
@@ -1485,6 +1486,7 @@ proc newQuicEndpoint*(role: QuicEndpointRole,
                       onConnectionClosed: QuicConnectionClosedCallback = nil,
                       onPathValidated: QuicPathValidatedCallback = nil,
                       onStreamReadable: QuicStreamCallback = nil): QuicEndpoint =
+  ## Create a new QUIC endpoint.
   let streamReadableCb = if onStreamReadable.isNil: onStream else: onStreamReadable
   result = QuicEndpoint(
     role: role,
@@ -1519,6 +1521,7 @@ proc newQuicServerEndpoint*(bindHost: string = "0.0.0.0",
                             onConnectionClosed: QuicConnectionClosedCallback = nil,
                             onPathValidated: QuicPathValidatedCallback = nil,
                             onStreamReadable: QuicStreamCallback = nil): QuicEndpoint =
+  ## Create a new QUIC server endpoint.
   newQuicEndpoint(
     qerServer, bindHost, bindPort, onConnection, onStream, onDatagram, config,
     onHandshakeState = onHandshakeState,
@@ -1537,6 +1540,7 @@ proc newQuicClientEndpoint*(bindHost: string = "0.0.0.0",
                             onConnectionClosed: QuicConnectionClosedCallback = nil,
                             onPathValidated: QuicPathValidatedCallback = nil,
                             onStreamReadable: QuicStreamCallback = nil): QuicEndpoint =
+  ## Create a new QUIC client endpoint.
   newQuicEndpoint(
     qerClient, bindHost, bindPort, onConnection, onStream, onDatagram, config,
     onHandshakeState = onHandshakeState,
@@ -1546,6 +1550,7 @@ proc newQuicClientEndpoint*(bindHost: string = "0.0.0.0",
   )
 
 proc start*(ep: QuicEndpoint) =
+  ## Start endpoint and its asynchronous processing loop.
   if ep.running:
     return
   ep.running = true
@@ -1564,9 +1569,11 @@ proc start*(ep: QuicEndpoint) =
   ep.emitQlog("endpoint-start role=" & $ep.role & " bind=" & ep.bindHost & ":" & $ep.bindPort)
 
 proc listen*(ep: QuicEndpoint) =
+  ## Start accepting incoming QUIC connections.
   ep.start()
 
 proc shutdown*(ep: QuicEndpoint, closeSocket: bool = true) =
+  ## Shut down endpoint and release its runtime resources.
   if not ep.running:
     return
   ep.running = false
@@ -1580,6 +1587,7 @@ proc shutdown*(ep: QuicEndpoint, closeSocket: bool = true) =
     ep.dispatcher.stop(closeSocket = closeSocket)
   ep.emitQlog("endpoint-shutdown role=" & $ep.role)
 
+## Close endpoint and release its owned resources.
 proc close*(ep: QuicEndpoint,
             conn: QuicConnection,
             errorCode: uint64 = 0'u64,
@@ -1596,6 +1604,7 @@ proc updatePath*(ep: QuicEndpoint,
                  conn: QuicConnection,
                  remoteAddress: string,
                  remotePort: int): CpsVoidFuture {.cps.} =
+  ## Update path from the supplied state.
   if conn.isNil:
     return
   if not conn.canEncodePacketType(qptShort):
@@ -1608,6 +1617,7 @@ proc updatePath*(ep: QuicEndpoint,
   await ep.flushConnectionPackets(conn, targetAddress = remoteAddress, targetPort = remotePort)
 
 proc connect*(ep: QuicEndpoint, remoteAddress: string, remotePort: int): CpsFuture[QuicConnection] {.cps.} =
+  ## Open an outgoing QUIC connection.
   if not ep.running:
     raise newException(ValueError, "endpoint is not running")
   let peerKey = makeConnKey(remoteAddress, remotePort)
@@ -1658,6 +1668,7 @@ proc sendStreamData*(ep: QuicEndpoint,
                      streamId: uint64,
                      data: seq[byte],
                      fin: bool = false): CpsVoidFuture {.cps.} =
+  ## Send stream data through the active transport.
   if not conn.canEncodePacketType(qptShort):
     raise newException(ValueError, "cannot send stream data before 1-RTT keys are available")
   if streamId notin conn.streams and ep.config.maxStreamsPerConnection > 0 and
@@ -1721,6 +1732,7 @@ proc sendStreamData*(ep: QuicEndpoint,
 proc sendDatagram*(ep: QuicEndpoint,
                    conn: QuicConnection,
                    payload: seq[byte]): CpsVoidFuture {.cps.} =
+  ## Send datagram through the active transport.
   if not ep.config.quicEnableDatagram:
     raise newException(ValueError, "QUIC DATAGRAM disabled in endpoint config")
   if payload.len > ep.config.quicMaxDatagramFrameSize:

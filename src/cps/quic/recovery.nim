@@ -28,6 +28,7 @@ type
 
 proc initRecoveryState*(maxDatagramSize: int = 1200,
                         controller: QuicCongestionController = qccCubic): QuicRecoveryState =
+  ## Initialize recovery state.
   let mds = max(1200, maxDatagramSize)
   QuicRecoveryState(
     maxDatagramSize: mds,
@@ -46,13 +47,16 @@ proc initRecoveryState*(maxDatagramSize: int = 1200,
   )
 
 proc setCongestionController*(st: var QuicRecoveryState, controller: QuicCongestionController) =
+  ## Set congestion controller on the current recovery.
   st.controller = controller
 
 proc onPacketSent*(st: var QuicRecoveryState, packetBytes: int, ackEliciting: bool) =
+  ## Update recovery state after sending an ack-eliciting packet.
   if ackEliciting:
     st.bytesInFlight += max(0, packetBytes)
 
 proc updateRtt*(st: var QuicRecoveryState, latestRttMicros: int64, ackDelayMicros: int64 = 0) =
+  ## Update rtt from the supplied state.
   if latestRttMicros <= 0:
     return
   st.latestRttMicros = latestRttMicros
@@ -72,6 +76,7 @@ proc updateRtt*(st: var QuicRecoveryState, latestRttMicros: int64, ackDelayMicro
     st.smoothedRttMicros = (7 * st.smoothedRttMicros + adjustedRtt) div 8
 
 proc onPacketAcked*(st: var QuicRecoveryState, packetBytes: int) =
+  ## Update recovery state after acknowledging a sent packet.
   let bytes = max(0, packetBytes)
   st.ackedPackets += 1
   st.bytesInFlight = max(0, st.bytesInFlight - bytes)
@@ -94,6 +99,7 @@ proc onPacketAcked*(st: var QuicRecoveryState, packetBytes: int) =
   st.ptoCount = 0
 
 proc onPacketLost*(st: var QuicRecoveryState, packetBytes: int) =
+  ## Update recovery and congestion state for a lost packet.
   let bytes = max(0, packetBytes)
   st.lostPackets += 1
   st.bytesInFlight = max(0, st.bytesInFlight - bytes)
@@ -101,12 +107,14 @@ proc onPacketLost*(st: var QuicRecoveryState, packetBytes: int) =
   st.congestionWindow = st.slowStartThreshold
 
 proc onPersistentCongestion*(st: var QuicRecoveryState) =
+  ## Collapse the congestion window after persistent congestion.
   st.slowStartThreshold = max(st.congestionWindow div 2, 2 * st.maxDatagramSize)
   st.congestionWindow = 2 * st.maxDatagramSize
   st.bytesInFlight = min(st.bytesInFlight, st.congestionWindow)
 
 proc currentPtoMicros*(st: QuicRecoveryState,
                        maxAckDelayMicros: int64 = 0): int64 =
+  ## Return the current probe-timeout interval in microseconds.
   let srtt = if st.smoothedRttMicros > 0: st.smoothedRttMicros else: QuicInitialRttMicros
   let rttVar = if st.rttVarMicros > 0: st.rttVarMicros else: QuicInitialRttMicros div 2
   # RFC 9002 section 6.2.1 includes the peer's max_ack_delay for
@@ -118,9 +126,11 @@ proc currentPtoMicros*(st: QuicRecoveryState,
   pto
 
 proc onPtoExpired*(st: var QuicRecoveryState) =
+  ## Arm probe transmission after the loss-detection timeout expires.
   st.ptoCount = min(st.ptoCount + 1, 31)
 
 proc congestionWindowAvailable*(st: QuicRecoveryState): int =
+  ## Return the congestion-window capacity still available for sending.
   max(0, st.congestionWindow - st.bytesInFlight)
 
 proc pacingDelayMicros*(st: QuicRecoveryState, packetBytes: int): int64 =

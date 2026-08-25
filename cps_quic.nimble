@@ -9,6 +9,9 @@ requires "nim >= 2.0.0"
 requires "https://github.com/gabearro/cps-runtime == 1.1.0"
 requires "https://github.com/gabearro/cps-tls == 1.0.1"
 
+task checkDocs, "Verify developer documentation coverage":
+  exec "python3 scripts/check_dev_docs.py"
+
 task test, "Run the project test suite":
   exec "nim c -r tests/quic/test_quic_primitives.nim"
   exec "nim c -r tests/quic/test_quic_frame_codec_full.nim"

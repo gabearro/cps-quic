@@ -23,6 +23,7 @@ proc pathKey(address: string, port: int): string {.inline.} =
   address.toLowerAscii & ":" & $port
 
 proc newQuicConnectionDirectory*(): QuicConnectionDirectory =
+  ## Create a new QUIC connection directory.
   QuicConnectionDirectory(
     byDcid: initTable[string, string](),
     byPath: initTable[string, string]()
@@ -32,12 +33,14 @@ proc register*(dir: QuicConnectionDirectory,
                dcidHex: string,
                address: string,
                port: int) =
+  ## Register dispatcher with the current dispatcher.
   if dir.isNil or dcidHex.len == 0:
     return
   dir.byDcid[dcidHex] = dcidHex
   dir.byPath[pathKey(address, port)] = dcidHex
 
 proc retire*(dir: QuicConnectionDirectory, dcidHex: string) =
+  ## Retire the dispatcher entry and release its routing state.
   if dir.isNil or dcidHex.len == 0:
     return
   if dcidHex in dir.byDcid:
@@ -53,11 +56,13 @@ proc updatePath*(dir: QuicConnectionDirectory,
                  dcidHex: string,
                  address: string,
                  port: int) =
+  ## Update path from the supplied state.
   if dir.isNil or dcidHex.len == 0:
     return
   dir.byPath[pathKey(address, port)] = dcidHex
 
 proc lookupByDcid*(dir: QuicConnectionDirectory, dcidHex: string): string =
+  ## Look up by dcid in the current dispatcher.
   if dir.isNil or dcidHex.len == 0:
     return ""
   if dcidHex in dir.byDcid:
@@ -65,6 +70,7 @@ proc lookupByDcid*(dir: QuicConnectionDirectory, dcidHex: string): string =
   ""
 
 proc lookupByPath*(dir: QuicConnectionDirectory, address: string, port: int): string =
+  ## Look up by path in the current dispatcher.
   if dir.isNil:
     return ""
   let key = pathKey(address, port)
@@ -78,6 +84,7 @@ proc newQuicDispatcher*(bindHost: string,
                         maxDatagramSize: int = 2048,
                         domain: Domain = AF_INET,
                         socketBufferSize: int = 1024 * 1024): QuicDispatcher =
+  ## Create a new QUIC dispatcher.
   let sock = newUdpSocket(domain)
   sock.setBufferSizes(socketBufferSize, socketBufferSize)
   sock.bindAddr(bindHost, bindPort)
@@ -89,6 +96,7 @@ proc newQuicDispatcher*(bindHost: string,
   )
 
 proc start*(d: QuicDispatcher) =
+  ## Start dispatcher and its asynchronous processing loop.
   if d.running:
     return
   d.running = true
@@ -117,6 +125,7 @@ proc start*(d: QuicDispatcher) =
   )
 
 proc stop*(d: QuicDispatcher, closeSocket: bool = false) =
+  ## Stop dispatcher and wake any pending work.
   if not d.running:
     if closeSocket and not d.socket.closed:
       d.socket.close()
@@ -128,6 +137,7 @@ proc stop*(d: QuicDispatcher, closeSocket: bool = false) =
 
 proc sendDatagram*(d: QuicDispatcher, data: seq[byte], address: string,
                    port: int): CpsVoidFuture =
+  ## Send datagram through the active transport.
   d.socket.sendToAddrBytes(data, address, port)
 
 proc trySendDatagram*(d: QuicDispatcher, data: openArray[byte], address: string,

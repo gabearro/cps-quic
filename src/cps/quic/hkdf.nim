@@ -137,6 +137,7 @@ proc deriveInitialSecrets*(destinationConnectionId: openArray[byte]): tuple[
     clientInitialSecret: seq[byte],
     serverInitialSecret: seq[byte]
   ] =
+  ## Derive initial secrets from the supplied cryptographic material.
   let initial = hkdfExtract(QuicV1InitialSalt, destinationConnectionId, qhhSha256)
   let client = hkdfExpandLabel(initial, "client in", @[], 32, qhhSha256)
   let server = hkdfExpandLabel(initial, "server in", @[], 32, qhhSha256)
@@ -163,18 +164,21 @@ proc deriveAeadKey*(trafficSecret: openArray[byte],
                     keyLen: int = QuicV1AeadKeyLen,
                     version: uint32 = QuicVersion1Id,
                     hashAlg: QuicHkdfHash = qhhSha256): seq[byte] =
+  ## Derive AEAD key from the supplied cryptographic material.
   hkdfExpandLabel(trafficSecret, labelPrefix(version) & "key", @[], keyLen, hashAlg)
 
 proc deriveAeadIv*(trafficSecret: openArray[byte],
                    ivLen: int = QuicV1AeadIvLen,
                    version: uint32 = QuicVersion1Id,
                    hashAlg: QuicHkdfHash = qhhSha256): seq[byte] =
+  ## Derive AEAD iv from the supplied cryptographic material.
   hkdfExpandLabel(trafficSecret, labelPrefix(version) & "iv", @[], ivLen, hashAlg)
 
 proc deriveHeaderProtectionKey*(trafficSecret: openArray[byte],
                                 keyLen: int = QuicV1HpKeyLen,
                                 version: uint32 = QuicVersion1Id,
                                 hashAlg: QuicHkdfHash = qhhSha256): seq[byte] =
+  ## Derive header protection key from the supplied cryptographic material.
   hkdfExpandLabel(trafficSecret, labelPrefix(version) & "hp", @[], keyLen, hashAlg)
 
 proc deriveNextTrafficSecret*(trafficSecret: openArray[byte],

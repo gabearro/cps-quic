@@ -19,6 +19,7 @@ proc newQuicServerEngine*(bindHost: string = "0.0.0.0",
                           onConnectionClosed: QuicConnectionClosedCallback = nil,
                           onPathValidated: QuicPathValidatedCallback = nil,
                           config: QuicEndpointConfig = defaultQuicEndpointConfig()): QuicEngine =
+  ## Create a new QUIC server engine.
   QuicEngine(
     role: qerServer,
     config: config,
@@ -44,6 +45,7 @@ proc newQuicClientEngine*(bindHost: string = "0.0.0.0",
                           onConnectionClosed: QuicConnectionClosedCallback = nil,
                           onPathValidated: QuicPathValidatedCallback = nil,
                           config: QuicEndpointConfig = defaultQuicEndpointConfig()): QuicEngine =
+  ## Create a new QUIC client engine.
   QuicEngine(
     role: qerClient,
     config: config,
@@ -61,14 +63,17 @@ proc newQuicClientEngine*(bindHost: string = "0.0.0.0",
   )
 
 proc listen*(engine: QuicEngine) =
+  ## Start accepting incoming QUIC connections.
   if not engine.isNil and not engine.endpoint.isNil:
     engine.endpoint.listen()
 
 proc connect*(engine: QuicEngine, remoteAddress: string, remotePort: int): CpsFuture[QuicConnection] =
+  ## Open an outgoing QUIC connection.
   if engine.isNil or engine.endpoint.isNil:
     raise newException(ValueError, "QUIC engine is not initialized")
   engine.endpoint.connect(remoteAddress, remotePort)
 
+## Close engine and release its owned resources.
 proc close*(engine: QuicEngine,
             conn: QuicConnection,
             errorCode: uint64 = 0'u64,
@@ -78,6 +83,7 @@ proc close*(engine: QuicEngine,
   engine.endpoint.close(conn, errorCode, reason)
 
 proc shutdown*(engine: QuicEngine, closeSocket: bool = true) =
+  ## Shut down engine and release its runtime resources.
   if not engine.isNil and not engine.endpoint.isNil:
     engine.endpoint.shutdown(closeSocket = closeSocket)
 
@@ -85,6 +91,7 @@ proc updatePath*(engine: QuicEngine,
                  conn: QuicConnection,
                  remoteAddress: string,
                  remotePort: int): CpsVoidFuture =
+  ## Update path from the supplied state.
   if engine.isNil or engine.endpoint.isNil:
     raise newException(ValueError, "QUIC engine is not initialized")
   engine.endpoint.updatePath(conn, remoteAddress, remotePort)

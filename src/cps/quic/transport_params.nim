@@ -48,6 +48,7 @@ type
     unknown*: seq[(uint64, seq[byte])]
 
 proc defaultTransportParameters*(): QuicTransportParameters =
+  ## Return the default transport parameters.
   QuicTransportParameters(
     maxIdleTimeout: 30_000'u64,
     maxUdpPayloadSize: 1200'u64,
@@ -88,6 +89,7 @@ proc decodeParamVarint(paramData: openArray[byte]): uint64 =
   v
 
 proc encodeTransportParameters*(tp: QuicTransportParameters): seq[byte] =
+  ## Encode transport parameters into its wire representation.
   result = @[]
   encodeVarintParam(result, TpMaxIdleTimeout, tp.maxIdleTimeout)
   encodeVarintParam(result, TpMaxUdpPayloadSize, tp.maxUdpPayloadSize)
@@ -122,6 +124,7 @@ proc encodeTransportParameters*(tp: QuicTransportParameters): seq[byte] =
     appendParam(result, id, payload)
 
 proc decodeTransportParameters*(data: openArray[byte]): QuicTransportParameters =
+  ## Decode transport parameters from its wire representation.
   result = defaultTransportParameters()
   var seen = initHashSet[uint64]()
   var off = 0

@@ -26,6 +26,7 @@ type
     paths*: seq[QuicPathInfo]
 
 proc generatePathChallengeData*(): array[8, byte] =
+  ## Generate unpredictable data for a QUIC PATH_CHALLENGE frame.
   var b = secureRandomBytes(8)
   for i in 0 ..< 8:
     result[i] = b[i]
@@ -33,6 +34,7 @@ proc generatePathChallengeData*(): array[8, byte] =
 proc initPathManager*(peerAddress: string,
                       peerPort: int,
                       validated: bool = true): QuicPathManager =
+  ## Initialize path manager.
   let path = QuicPathInfo(
     pathId: 0'u64,
     peerAddress: peerAddress,
@@ -47,6 +49,7 @@ proc initPathManager*(peerAddress: string,
   QuicPathManager(activePathId: 0, paths: @[path])
 
 proc activePathIndex*(pm: QuicPathManager): int =
+  ## Return the index of the connection's active network path.
   for i in 0 ..< pm.paths.len:
     if pm.paths[i].pathId == pm.activePathId:
       return i
@@ -55,6 +58,7 @@ proc activePathIndex*(pm: QuicPathManager): int =
   0
 
 proc activePath*(pm: QuicPathManager): QuicPathInfo =
+  ## Return the connection's active network path.
   let idx = pm.activePathIndex()
   if idx < 0:
     raise newException(ValueError, "path manager has no paths")
@@ -67,6 +71,7 @@ proc findPathIndex(pm: QuicPathManager, peerAddress: string, peerPort: int): int
   -1
 
 proc ensurePath*(pm: var QuicPathManager, peerAddress: string, peerPort: int): int =
+  ## Return the matching path, creating it when necessary.
   result = findPathIndex(pm, peerAddress, peerPort)
   if result >= 0:
     return result
@@ -87,6 +92,7 @@ proc ensurePath*(pm: var QuicPathManager, peerAddress: string, peerPort: int): i
   result = pm.paths.high
 
 proc beginValidation*(pm: var QuicPathManager, peerAddress: string, peerPort: int): QuicPathInfo =
+  ## Begin validation of a candidate network path.
   let idx = pm.ensurePath(peerAddress, peerPort)
   let challenge = generatePathChallengeData()
   pm.paths[idx].challengeData = challenge
@@ -96,12 +102,14 @@ proc beginValidation*(pm: var QuicPathManager, peerAddress: string, peerPort: in
   pm.paths[idx]
 
 proc pathChallengeFrame*(path: QuicPathInfo): QuicFrame =
+  ## Build the PATH_CHALLENGE frame for a pending validation.
   QuicFrame(kind: qfkPathChallenge, pathData: path.challengeData)
 
 proc onPathResponse*(pm: var QuicPathManager,
                      peerAddress: string,
                      peerPort: int,
                      data: array[8, byte]): bool =
+  ## Validate a path response and update migration state.
   for i in 0 ..< pm.paths.len:
     if pm.paths[i].peerAddress == peerAddress and pm.paths[i].peerPort == peerPort and
         pm.paths[i].validationState == qpvsChallenging and pm.paths[i].challengeData == data:
@@ -112,12 +120,14 @@ proc onPathResponse*(pm: var QuicPathManager,
   false
 
 proc markPathValidationFailed*(pm: var QuicPathManager, pathId: uint64) =
+  ## Mark path validation failed in the current protocol state.
   for i in 0 ..< pm.paths.len:
     if pm.paths[i].pathId == pathId:
       pm.paths[i].validationState = qpvsFailed
       pm.paths[i].addressValidated = false
 
 proc canMigrateToActivePath*(pm: QuicPathManager): bool =
+  ## Return whether migration to the candidate path is allowed.
   let p = pm.activePath()
   p.validationState == qpvsValidated and p.addressValidated
 
@@ -125,6 +135,7 @@ proc noteDatagramReceived*(pm: var QuicPathManager,
                            peerAddress: string,
                            peerPort: int,
                            bytes: int) =
+  ## Record datagram received in the current protocol state.
   if bytes <= 0:
     return
   let idx = pm.ensurePath(peerAddress, peerPort)
@@ -134,12 +145,14 @@ proc noteDatagramSent*(pm: var QuicPathManager,
                        peerAddress: string,
                        peerPort: int,
                        bytes: int) =
+  ## Record datagram sent in the current protocol state.
   if bytes <= 0:
     return
   let idx = pm.ensurePath(peerAddress, peerPort)
   pm.paths[idx].bytesSent += uint64(bytes)
 
 proc markPathValidated*(pm: var QuicPathManager, peerAddress: string, peerPort: int) =
+  ## Mark path validated in the current protocol state.
   let idx = pm.ensurePath(peerAddress, peerPort)
   pm.paths[idx].validationState = qpvsValidated
   pm.paths[idx].addressValidated = true
@@ -150,6 +163,7 @@ proc canSendToPath*(pm: QuicPathManager,
                     peerPort: int,
                     bytes: int,
                     enforceAmplification: bool): bool =
+  ## Return whether data may be sent on the selected path.
   if bytes <= 0:
     return true
   let idx = pm.findPathIndex(peerAddress, peerPort)

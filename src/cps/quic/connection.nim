@@ -204,11 +204,13 @@ proc nowMicros(): int64 {.inline.} =
   int64(epochTime() * 1_000_000.0)
 
 proc noteActivity*(conn: QuicConnection, atMicros: int64 = 0'i64) =
+  ## Record connection activity for idle-timeout accounting.
   if conn.isNil:
     return
   conn.lastActivityMicros = if atMicros > 0: atMicros else: nowMicros()
 
 proc enterDraining*(conn: QuicConnection, atMicros: int64 = 0'i64) =
+  ## Move the connection into draining state and refresh its activity time.
   if conn.isNil:
     return
   conn.state = qcsDraining
@@ -217,9 +219,11 @@ proc enterDraining*(conn: QuicConnection, atMicros: int64 = 0'i64) =
     conn.drainingSinceMicros = ts
   conn.noteActivity(ts)
 
+## Record the transport or application reason for closing the connection.
 proc setCloseReason*(conn: QuicConnection,
                      errorCode: uint64 = 0'u64,
                      reason: string = "") =
+  ## Move the connection into the draining state.
   if conn.isNil:
     return
   if conn.closeErrorCode == 0'u64 and errorCode != 0'u64:
@@ -261,12 +265,14 @@ proc keyIdx(level: QuicEncryptionLevel): int {.inline.} =
   of qelApplication: 2
 
 proc encryptionLevelForSpace*(space: QuicPacketNumberSpace): QuicEncryptionLevel {.inline.} =
+  ## Return the encryption level for a packet-number space.
   case space
   of qpnsInitial: qelInitial
   of qpnsHandshake: qelHandshake
   of qpnsApplication: qelApplication
 
 proc setLevelReadSecret*(conn: QuicConnection, level: QuicEncryptionLevel, secret: openArray[byte]) =
+  ## Install packet-decryption keys for an encryption level.
   let (cipher, hashAlg) =
     if level == qelInitial:
       (qpcAes128Gcm, qhhSha256)
@@ -294,6 +300,7 @@ proc setLevelReadSecret*(conn: QuicConnection, level: QuicEncryptionLevel, secre
     conn.handshakeState = qhsOneRtt
 
 proc setLevelWriteSecret*(conn: QuicConnection, level: QuicEncryptionLevel, secret: openArray[byte]) =
+  ## Install packet-encryption keys for an encryption level.
   let (cipher, hashAlg) =
     if level == qelInitial:
       (qpcAes128Gcm, qhhSha256)
@@ -350,6 +357,7 @@ proc newQuicConnection*(role: QuicConnectionRole,
                         qlogSink: QuicQlogSink = nil,
                         qlogEventSink: QuicQlogEventSink = nil,
                         tlsKeyLogCallback: proc(line: string) {.closure.} = nil): QuicConnection =
+  ## Create a new QUIC connection.
   let streamIds = initLocalStreamIds(role)
   let cidForInitial =
     if role == qcrClient:
@@ -584,6 +592,7 @@ proc enforceStreamOpenLimit(conn: QuicConnection,
     )
 
 proc getOrCreateStream*(conn: QuicConnection, streamId: uint64): QuicStream =
+  ## Return the stream state, creating it after validating the stream ID.
   if streamId > QuicVarIntMax8:
     raise newException(ValueError, "stream ID exceeds QUIC varint range")
   if streamId in conn.streams:
@@ -606,6 +615,7 @@ proc peerStreamLowBits(conn: QuicConnection,
   initiator or (if direction == qsdUnidirectional: 2'u64 else: 0'u64)
 
 proc isRetiredPeerStream*(conn: QuicConnection, streamId: uint64): bool {.inline.} =
+  ## Return whether the peer stream has already been retired.
   if conn.isLocalInitiatedStream(streamId):
     return false
   let streamIndex = streamId shr 2
@@ -683,6 +693,7 @@ proc maybeReplenishReceiveDataCredit(conn: QuicConnection) =
     conn.queueMaxDataCredit(newLimit)
 
 proc maybeRetirePeerStream*(conn: QuicConnection, streamId: uint64) =
+  ## Attempt to retire peer stream when protocol state permits.
   if conn.isNil or streamId notin conn.streams or
       conn.isLocalInitiatedStream(streamId):
     return
@@ -752,6 +763,7 @@ proc validateNextLocalStreamId(conn: QuicConnection,
     )
 
 proc openLocalBidiStream*(conn: QuicConnection): QuicStream =
+  ## Open local bidi stream and initialize its protocol state.
   let sid = conn.nextLocalBidiStreamId
   let expectedLowBits = if conn.role == qcrClient: 0'u64 else: 1'u64
   conn.validateNextLocalStreamId(sid, expectedLowBits, "bidirectional")
@@ -763,6 +775,7 @@ proc openLocalBidiStream*(conn: QuicConnection): QuicStream =
   conn.getOrCreateStream(sid)
 
 proc openLocalUniStream*(conn: QuicConnection): QuicStream =
+  ## Open local uni stream and initialize its protocol state.
   let sid = conn.nextLocalUniStreamId
   let expectedLowBits = if conn.role == qcrClient: 2'u64 else: 3'u64
   conn.validateNextLocalStreamId(sid, expectedLowBits, "unidirectional")
@@ -845,6 +858,7 @@ proc queueRetransmittableFrames(conn: QuicConnection,
                                 frames: openArray[QuicFrame])
 
 proc ptoExpiredSpaces*(conn: QuicConnection, nowMicros: int64): seq[QuicPacketNumberSpace] =
+  ## Return the packet-number spaces whose probe timeout expired.
   for space in [qpnsInitial, qpnsHandshake, qpnsApplication]:
     let i = spaceIdx(space)
     if conn.ptoDeadlineMicros[i] <= 0:
@@ -883,6 +897,7 @@ proc nextPendingSendIsAckEliciting*(conn: QuicConnection): bool =
   conn.pendingSendRecords[0].ackEliciting
 
 proc consumePtoCwndBypassAllowance*(conn: QuicConnection): bool =
+  ## Consume one congestion-window bypass allowance for a PTO probe.
   if conn.ptoProbeCwndBypassBudget <= 0:
     return false
   if conn.pendingSendRecords.len == 0:
@@ -893,6 +908,7 @@ proc consumePtoCwndBypassAllowance*(conn: QuicConnection): bool =
   true
 
 proc consumePendingAcks*(conn: QuicConnection, space: QuicPacketNumberSpace): seq[uint64] =
+  ## Collect and clear acknowledgements pending transmission.
   let i = spaceIdx(space)
   result = conn.pendingAcks[i]
   conn.pendingAcks[i] = @[]
@@ -923,6 +939,7 @@ proc delayedAckWaitMs*(conn: QuicConnection, currentMicros: int64): int =
   int((remaining + 999'i64) div 1_000'i64)
 
 proc buildAckFrame*(ackedPns: seq[uint64]): QuicFrame =
+  ## Build ack frame from the supplied state.
   if ackedPns.len == 0:
     return QuicFrame(kind: qfkPing)
 
@@ -1206,6 +1223,7 @@ proc processAckFrame(conn: QuicConnection, frame: QuicFrame,
 proc queueCryptoData*(conn: QuicConnection,
                       level: QuicEncryptionLevel,
                       data: openArray[byte]) =
+  ## Queue crypto data for later processing.
   if data.len == 0:
     return
   let i = keyIdx(level)
@@ -1214,6 +1232,7 @@ proc queueCryptoData*(conn: QuicConnection,
 proc drainCryptoFrames*(conn: QuicConnection,
                         level: QuicEncryptionLevel,
                         maxFrameData: int = 1024): seq[QuicFrame] =
+  ## Build CRYPTO frames from handshake bytes ready to send.
   let i = keyIdx(level)
   if conn.cryptoSendPending[i].len == 0:
     return @[]
@@ -1238,6 +1257,7 @@ proc ingestCryptoData*(conn: QuicConnection,
                        level: QuicEncryptionLevel,
                        offset: uint64,
                        data: openArray[byte]) =
+  ## Insert received CRYPTO bytes into the handshake receive state.
   if data.len == 0:
     return
   let i = keyIdx(level)
@@ -1281,6 +1301,7 @@ proc ingestCryptoData*(conn: QuicConnection,
     conn.cryptoRecvNextOffset[i] += uint64(chunk.len)
 
 proc takeCryptoData*(conn: QuicConnection, level: QuicEncryptionLevel): seq[byte] =
+  ## Drain contiguous received CRYPTO bytes for an encryption level.
   let i = keyIdx(level)
   result = conn.cryptoRecvReady[i]
   conn.cryptoRecvReady[i] = @[]
@@ -1288,15 +1309,18 @@ proc takeCryptoData*(conn: QuicConnection, level: QuicEncryptionLevel): seq[byte
     conn.cryptoRecvBufferedBytes[i] = max(0, conn.cryptoRecvBufferedBytes[i] - result.len)
 
 proc popPeerTokens*(conn: QuicConnection): seq[seq[byte]] =
+  ## Drain address-validation tokens received from the peer.
   result = conn.peerTokens
   conn.peerTokens = @[]
 
 proc setActiveRetryToken*(conn: QuicConnection, token: openArray[byte]) =
+  ## Replace the Retry token used by the next Initial packet.
   conn.activeRetryToken = @token
   if token.len == 0:
     conn.retrySourceConnIdExpected = @[]
 
 proc setExpectedRetrySourceConnectionId*(conn: QuicConnection, cid: openArray[byte]) =
+  ## Record the source connection ID expected in a Retry packet.
   conn.retrySourceConnIdExpected = @cid
 
 proc validatePeerTransportParameters*(conn: QuicConnection,
@@ -1345,15 +1369,18 @@ proc validatePeerTransportParameters*(conn: QuicConnection,
   ""
 
 proc peerConnectionIdForSequence*(conn: QuicConnection, sequence: uint64): seq[byte] =
+  ## Return the peer connection ID assigned to a sequence number.
   if sequence in conn.peerConnectionIds:
     return conn.peerConnectionIds[sequence]
   @[]
 
 proc isPeerConnectionIdRetired*(conn: QuicConnection, sequence: uint64): bool =
+  ## Return whether the peer connection ID is retired.
   sequence in conn.retiredPeerConnectionIds
 
 proc activatePeerTransportParameters*(conn: QuicConnection,
                                       tp: QuicTransportParameters) =
+  ## Validate and activate the peer transport parameters.
   conn.peerTransportParameters = tp
   # Respect peer-advertised stream and connection flow-control limits for outbound data.
   conn.localTransportParameters.initialMaxData =
@@ -1369,6 +1396,7 @@ proc applyReceivedFrame*(conn: QuicConnection,
                          frameSpace: QuicPacketNumberSpace = qpnsApplication,
                          peerAddress: string = "",
                          peerPort: int = 0) =
+  ## Apply a decoded QUIC frame to the connection state.
   proc requiresApplicationSpace(kind: QuicFrameKind): bool =
     case kind
     of qfkStream,
@@ -1612,6 +1640,7 @@ proc parsePacketNumberBytes(data: openArray[byte], offset: var int, pnLen: int):
   pn
 
 proc parseFramesPayload(data: openArray[byte]): seq[QuicFrame]
+## Rotate the active 1-RTT traffic keys.
 proc rotate1RttKeyPhase*(conn: QuicConnection)
 
 proc tryDecodeWithPacketKeys(conn: QuicConnection,
@@ -1726,8 +1755,10 @@ proc tryDecodeWithPacketKeys(conn: QuicConnection,
   )
   true
 
+## Decode unprotected packet from its wire representation.
 proc decodeUnprotectedPacket*(conn: QuicConnection,
                               packetBytes: openArray[byte]): QuicPacket
+## Encode unprotected packet into its wire representation.
 proc encodeUnprotectedPacket*(conn: QuicConnection,
                               packetType: QuicPacketType,
                               frames: openArray[QuicFrame]): seq[byte]
@@ -1788,6 +1819,7 @@ proc writeKeysForPacket(conn: QuicConnection,
   addr conn.levelWriteKeys[i]
 
 proc canEncodePacketType*(conn: QuicConnection, packetType: QuicPacketType): bool =
+  ## Return whether the packet type can be encoded in the current state.
   if packetType in {qptRetry, qptVersionNegotiation}:
     return true
   if packetType == qptShort:
@@ -1799,6 +1831,7 @@ proc canEncodePacketType*(conn: QuicConnection, packetType: QuicPacketType): boo
 proc encodeProtectedPacket*(conn: QuicConnection,
                             packetType: QuicPacketType,
                             frames: openArray[QuicFrame]): seq[byte] =
+  ## Encode protected packet into its wire representation.
   if packetType == qptRetry or packetType == qptVersionNegotiation:
     return conn.encodeUnprotectedPacket(packetType, frames)
 
@@ -1906,6 +1939,7 @@ proc encodeProtectedPacket*(conn: QuicConnection,
 
 proc decodeProtectedPacket*(conn: QuicConnection,
                             packetBytes: openArray[byte]): QuicPacket =
+  ## Decode protected packet from its wire representation.
   if packetBytes.len == 0:
     raise newException(ValueError, "empty packet")
   let packetType = packetTypeFromFirstByte(packetBytes[0])
@@ -2065,6 +2099,7 @@ proc decodeProtectedPacket*(conn: QuicConnection,
 
 proc decodeUnprotectedPacket*(conn: QuicConnection,
                               packetBytes: openArray[byte]): QuicPacket =
+  ## Decode unprotected packet from its wire representation.
   var off = 0
   result.header = parsePacketHeader(packetBytes, off)
   if result.header.packetType == qptVersionNegotiation or result.header.packetType == qptRetry:
@@ -2095,6 +2130,7 @@ proc decodeUnprotectedPacket*(conn: QuicConnection,
     result.frames.add parseFrame(packetBytes, off)
 
 proc isStatelessResetFromPeer*(conn: QuicConnection, datagram: openArray[byte]): bool =
+  ## Return whether the datagram is a valid peer stateless reset.
   if datagram.len < StatelessResetMinLen:
     return false
   if conn.peerTransportParameters.hasStatelessResetToken and
@@ -2109,6 +2145,7 @@ proc onPacketReceived*(conn: QuicConnection,
                        packet: QuicPacket,
                        peerAddress: string = "",
                        peerPort: int = 0) =
+  ## Update recovery and connection state after receiving a packet.
   if packet.header.packetType == qptRetry or packet.header.packetType == qptVersionNegotiation:
     return
   if packet.header.packetType == qpt0Rtt and conn.role == qcrClient:
@@ -2156,6 +2193,7 @@ proc onPacketReceived*(conn: QuicConnection,
 proc encodeUnprotectedPacket*(conn: QuicConnection,
                               packetType: QuicPacketType,
                               frames: openArray[QuicFrame]): seq[byte] =
+  ## Encode unprotected packet into its wire representation.
   var payload: seq[byte] = @[]
   for f in frames:
     payload.add encodeFrame(f)
@@ -2196,6 +2234,7 @@ proc encodeUnprotectedPacket*(conn: QuicConnection,
   conn.emitQlog("packet-sent type=" & $packetType & " pn=" & $pn)
 
 proc queueDatagramForSend*(conn: QuicConnection, payload: openArray[byte]) =
+  ## Queue datagram for send for later processing.
   if payload.len == 0:
     return
   conn.outgoingDatagrams.add @payload
@@ -2217,6 +2256,7 @@ proc queueDatagramForSendFront*(conn: QuicConnection, payload: openArray[byte]) 
   conn.pendingSendRecords.insert(rec, 0)
 
 proc notePacketActuallySent*(conn: QuicConnection) =
+  ## Record packet actually sent in the current protocol state.
   if conn.pendingSendRecords.len == 0:
     return
   let rec = conn.pendingSendRecords[0]
@@ -2243,6 +2283,7 @@ proc notePacketActuallySent*(conn: QuicConnection) =
       conn.noteActivity(sentAt)
 
 proc popOutgoingDatagrams*(conn: QuicConnection): seq[seq[byte]] =
+  ## Drain encrypted QUIC datagrams ready for transmission.
   result = conn.outgoingDatagrams
   conn.outgoingDatagrams = @[]
 
@@ -2253,13 +2294,16 @@ proc beginStreamSendBatch*(conn: QuicConnection) {.inline.} =
   inc conn.streamSendBatchDepth
 
 proc endStreamSendBatch*(conn: QuicConnection) {.inline.} =
+  ## Finish a batched stream-send operation.
   if conn.streamSendBatchDepth > 0:
     dec conn.streamSendBatchDepth
 
 proc streamSendBatchActive*(conn: QuicConnection): bool {.inline.} =
+  ## Return whether a stream-send batch is active.
   conn.streamSendBatchDepth > 0
 
 proc popPendingControlFrames*(conn: QuicConnection): seq[QuicFrame] =
+  ## Drain control frames waiting for packet assembly.
   result = conn.pendingControlFrames
   conn.pendingControlFrames = @[]
 
@@ -2313,6 +2357,7 @@ proc drainSendStreamFrames*(conn: QuicConnection,
 proc popPendingRetransmitFrames*(conn: QuicConnection,
                                  space: QuicPacketNumberSpace,
                                  maxFrames: int = 0): seq[QuicFrame] =
+  ## Drain frames queued for retransmission.
   let i = spaceIdx(space)
   let total = conn.pendingRetransmitFrames[i].len
   if total == 0:
@@ -2329,29 +2374,36 @@ proc popPendingRetransmitFrames*(conn: QuicConnection,
     conn.pendingRetransmitFrames[i] = conn.pendingRetransmitFrames[i][limit .. ^1]
 
 proc popIncomingDatagrams*(conn: var QuicConnection): seq[seq[byte]] =
+  ## Drain application datagrams received from the peer.
   result = conn.incomingDatagrams
   conn.incomingDatagrams = @[]
   conn.incomingDatagramBytesQueued = 0
 
 proc closeConnection*(conn: QuicConnection) =
+  ## Close connection and release its owned resources.
   if conn.closeReason.len == 0:
     conn.closeReason = "connection closed"
   conn.state = qcsClosed
   conn.noteActivity()
 
 proc enable0Rtt*(conn: QuicConnection, enabled: bool = true) =
+  ## Enable 0-RTT transmission with the supplied early-data state.
   conn.local0RttEnabled = enabled
 
 proc on0RttAccepted*(conn: QuicConnection) =
+  ## Commit state after the peer accepts 0-RTT data.
   conn.peerAccepted0Rtt = true
 
 proc on0RttRejected*(conn: QuicConnection) =
+  ## Roll back early-data state after the peer rejects 0-RTT.
   conn.peerAccepted0Rtt = false
 
 proc is0RttUsable*(conn: QuicConnection): bool =
+  ## Return whether 0-RTT can be used for this connection.
   conn.local0RttEnabled and conn.peerAccepted0Rtt
 
 proc rotate1RttKeyPhase*(conn: QuicConnection) =
+  ## Rotate the active 1-RTT traffic keys.
   if conn.applicationWriteTrafficSecret.len > 0:
     let currentHp = conn.levelWriteKeys[keyIdx(qelApplication)].hp
     let nextSecret = deriveNextTrafficSecret(
@@ -2367,6 +2419,7 @@ proc noteDatagramReceived*(conn: QuicConnection,
                            datagramBytes: int,
                            peerAddress: string = "",
                            peerPort: int = 0) =
+  ## Record datagram received in the current protocol state.
   if datagramBytes <= 0:
     return
   conn.bytesReceived += uint64(datagramBytes)
@@ -2380,6 +2433,7 @@ proc canSendOnPath*(conn: QuicConnection,
                     peerAddress: string,
                     peerPort: int,
                     datagramBytes: int): bool =
+  ## Return whether amplification and congestion limits permit sending on the path.
   if datagramBytes <= 0:
     return true
   if conn.role == qcrServer:
@@ -2391,11 +2445,13 @@ proc noteDatagramSentOnPath*(conn: QuicConnection,
                              peerAddress: string,
                              peerPort: int,
                              datagramBytes: int) =
+  ## Record datagram sent on path in the current protocol state.
   if datagramBytes <= 0:
     return
   conn.pathManager.noteDatagramSent(peerAddress, peerPort, datagramBytes)
 
 proc snapshotStats*(conn: QuicConnection): QuicConnectionStats =
+  ## Return a stable snapshot of the connection statistics.
   let activePath = conn.pathManager.activePath()
   var validated = 0
   for p in conn.pathManager.paths:
