@@ -1,0 +1,21 @@
+nimTitle	hkdf	cps/quic/hkdf.html	module cps/quic/hkdf		0
+nim	QuicVersion1Id	cps/quic/hkdf.html#QuicVersion1Id	const QuicVersion1Id		7
+nim	QuicVersion2Id	cps/quic/hkdf.html#QuicVersion2Id	const QuicVersion2Id		8
+nim	QuicV1InitialSalt	cps/quic/hkdf.html#QuicV1InitialSalt	const QuicV1InitialSalt		10
+nim	QuicV2InitialSalt	cps/quic/hkdf.html#QuicV2InitialSalt	const QuicV2InitialSalt		15
+nim	QuicV1AeadKeyLen	cps/quic/hkdf.html#QuicV1AeadKeyLen	const QuicV1AeadKeyLen		21
+nim	QuicV1AeadIvLen	cps/quic/hkdf.html#QuicV1AeadIvLen	const QuicV1AeadIvLen		22
+nim	QuicV1HpKeyLen	cps/quic/hkdf.html#QuicV1HpKeyLen	const QuicV1HpKeyLen		23
+nim	qhhSha256	cps/quic/hkdf.html#qhhSha256	QuicHkdfHash.qhhSha256		26
+nim	qhhSha384	cps/quic/hkdf.html#qhhSha384	QuicHkdfHash.qhhSha384		26
+nim	QuicHkdfHash	cps/quic/hkdf.html#QuicHkdfHash	enum QuicHkdfHash		26
+nim	hkdfExtract	cps/quic/hkdf.html#hkdfExtract,openArray[byte],openArray[byte],QuicHkdfHash	proc hkdfExtract(salt: openArray[byte]; ikm: openArray[byte];\n            hashAlg: QuicHkdfHash = qhhSha256): seq[byte]		70
+nim	hkdfExpand	cps/quic/hkdf.html#hkdfExpand,openArray[byte],openArray[byte],int,QuicHkdfHash	proc hkdfExpand(prk: openArray[byte]; info: openArray[byte]; outLen: int;\n           hashAlg: QuicHkdfHash = qhhSha256): seq[byte]		77
+nim	hkdfExpandLabel	cps/quic/hkdf.html#hkdfExpandLabel,openArray[byte],string,openArray[byte],int,QuicHkdfHash	proc hkdfExpandLabel(secret: openArray[byte]; label: string;\n                context: openArray[byte]; outLen: int;\n                hashAlg: QuicHkdfHash = qhhSha256): seq[byte]		105
+nim	deriveInitialSecrets	cps/quic/hkdf.html#deriveInitialSecrets,openArray[byte]	proc deriveInitialSecrets(destinationConnectionId: openArray[byte]): tuple[\n    initialSecret: seq[byte], clientInitialSecret: seq[byte],\n    serverInitialSecret: seq[byte]]		135
+nim	deriveInitialSecrets	cps/quic/hkdf.html#deriveInitialSecrets,openArray[byte],uint32	proc deriveInitialSecrets(destinationConnectionId: openArray[byte]; version: uint32): tuple[\n    initialSecret: seq[byte], clientInitialSecret: seq[byte],\n    serverInitialSecret: seq[byte]]		146
+nim	deriveAeadKey	cps/quic/hkdf.html#deriveAeadKey,openArray[byte],int,uint32,QuicHkdfHash	proc deriveAeadKey(trafficSecret: openArray[byte]; keyLen: int = QuicV1AeadKeyLen;\n              version: uint32 = QuicVersion1Id;\n              hashAlg: QuicHkdfHash = qhhSha256): seq[byte]		163
+nim	deriveAeadIv	cps/quic/hkdf.html#deriveAeadIv,openArray[byte],int,uint32,QuicHkdfHash	proc deriveAeadIv(trafficSecret: openArray[byte]; ivLen: int = QuicV1AeadIvLen;\n             version: uint32 = QuicVersion1Id; hashAlg: QuicHkdfHash = qhhSha256): seq[\n    byte]		170
+nim	deriveHeaderProtectionKey	cps/quic/hkdf.html#deriveHeaderProtectionKey,openArray[byte],int,uint32,QuicHkdfHash	proc deriveHeaderProtectionKey(trafficSecret: openArray[byte];\n                          keyLen: int = QuicV1HpKeyLen;\n                          version: uint32 = QuicVersion1Id;\n                          hashAlg: QuicHkdfHash = qhhSha256): seq[byte]		177
+nim	deriveNextTrafficSecret	cps/quic/hkdf.html#deriveNextTrafficSecret,openArray[byte],uint32,QuicHkdfHash	proc deriveNextTrafficSecret(trafficSecret: openArray[byte];\n                        version: uint32 = QuicVersion1Id;\n                        hashAlg: QuicHkdfHash = qhhSha256): seq[byte]		184
+nimgrp	deriveinitialsecrets	cps/quic/hkdf.html#deriveInitialSecrets-procs-all	proc		135

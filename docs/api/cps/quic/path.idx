@@ -1,0 +1,22 @@
+nimTitle	path	cps/quic/path.html	module cps/quic/path		0
+nim	qpvsNone	cps/quic/path.html#qpvsNone	QuicPathValidationState.qpvsNone		7
+nim	qpvsChallenging	cps/quic/path.html#qpvsChallenging	QuicPathValidationState.qpvsChallenging		7
+nim	qpvsValidated	cps/quic/path.html#qpvsValidated	QuicPathValidationState.qpvsValidated		7
+nim	qpvsFailed	cps/quic/path.html#qpvsFailed	QuicPathValidationState.qpvsFailed		7
+nim	QuicPathValidationState	cps/quic/path.html#QuicPathValidationState	enum QuicPathValidationState		7
+nim	QuicPathInfo	cps/quic/path.html#QuicPathInfo	object QuicPathInfo		13
+nim	QuicPathManager	cps/quic/path.html#QuicPathManager	object QuicPathManager		24
+nim	generatePathChallengeData	cps/quic/path.html#generatePathChallengeData	proc generatePathChallengeData(): array[8, byte]		28
+nim	initPathManager	cps/quic/path.html#initPathManager,string,int,bool	proc initPathManager(peerAddress: string; peerPort: int; validated: bool = true): QuicPathManager		34
+nim	activePathIndex	cps/quic/path.html#activePathIndex,QuicPathManager	proc activePathIndex(pm: QuicPathManager): int		51
+nim	activePath	cps/quic/path.html#activePath,QuicPathManager	proc activePath(pm: QuicPathManager): QuicPathInfo		60
+nim	ensurePath	cps/quic/path.html#ensurePath,QuicPathManager,string,int	proc ensurePath(pm: var QuicPathManager; peerAddress: string; peerPort: int): int		73
+nim	beginValidation	cps/quic/path.html#beginValidation,QuicPathManager,string,int	proc beginValidation(pm: var QuicPathManager; peerAddress: string; peerPort: int): QuicPathInfo		94
+nim	pathChallengeFrame	cps/quic/path.html#pathChallengeFrame,QuicPathInfo	proc pathChallengeFrame(path: QuicPathInfo): QuicFrame		104
+nim	onPathResponse	cps/quic/path.html#onPathResponse,QuicPathManager,string,int,array[,byte]	proc onPathResponse(pm: var QuicPathManager; peerAddress: string; peerPort: int;\n               data: array[8, byte]): bool		108
+nim	markPathValidationFailed	cps/quic/path.html#markPathValidationFailed,QuicPathManager,uint64	proc markPathValidationFailed(pm: var QuicPathManager; pathId: uint64)		122
+nim	canMigrateToActivePath	cps/quic/path.html#canMigrateToActivePath,QuicPathManager	proc canMigrateToActivePath(pm: QuicPathManager): bool		129
+nim	noteDatagramReceived	cps/quic/path.html#noteDatagramReceived,QuicPathManager,string,int,int	proc noteDatagramReceived(pm: var QuicPathManager; peerAddress: string;\n                     peerPort: int; bytes: int)		134
+nim	noteDatagramSent	cps/quic/path.html#noteDatagramSent,QuicPathManager,string,int,int	proc noteDatagramSent(pm: var QuicPathManager; peerAddress: string; peerPort: int;\n                 bytes: int)		144
+nim	markPathValidated	cps/quic/path.html#markPathValidated,QuicPathManager,string,int	proc markPathValidated(pm: var QuicPathManager; peerAddress: string; peerPort: int)		154
+nim	canSendToPath	cps/quic/path.html#canSendToPath,QuicPathManager,string,int,int,bool	proc canSendToPath(pm: QuicPathManager; peerAddress: string; peerPort: int;\n              bytes: int; enforceAmplification: bool): bool		161

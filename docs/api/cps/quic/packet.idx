@@ -1,0 +1,27 @@
+nimTitle	packet	cps/quic/packet.html	module cps/quic/packet		0
+nim	QuicVersion1	cps/quic/packet.html#QuicVersion1	const QuicVersion1		9
+nim	QuicVersion2	cps/quic/packet.html#QuicVersion2	const QuicVersion2		10
+nim	RetryIntegrityTagLen	cps/quic/packet.html#RetryIntegrityTagLen	const RetryIntegrityTagLen		12
+nim	StatelessResetTokenLen	cps/quic/packet.html#StatelessResetTokenLen	const StatelessResetTokenLen		13
+nim	StatelessResetMinLen	cps/quic/packet.html#StatelessResetMinLen	const StatelessResetMinLen		14
+nim	RetryIntegrityKeyV1	cps/quic/packet.html#RetryIntegrityKeyV1	const RetryIntegrityKeyV1		16
+nim	RetryIntegrityNonceV1	cps/quic/packet.html#RetryIntegrityNonceV1	const RetryIntegrityNonceV1		20
+nim	RetryIntegrityKeyV2	cps/quic/packet.html#RetryIntegrityKeyV2	const RetryIntegrityKeyV2		24
+nim	RetryIntegrityNonceV2	cps/quic/packet.html#RetryIntegrityNonceV2	const RetryIntegrityNonceV2		28
+nim	QuicRetryPacket	cps/quic/packet.html#QuicRetryPacket	object QuicRetryPacket		34
+nim	appendPacketNumber	cps/quic/packet.html#appendPacketNumber,seq[byte],uint64,int	proc appendPacketNumber(dst: var seq[byte]; packetNumber: uint64;\n                   packetNumberLen: int)		50
+nim	decodePacketNumber	cps/quic/packet.html#decodePacketNumber,uint64,uint64,int	proc decodePacketNumber(largestPn: uint64; truncatedPn: uint64; packetNumberLen: int): uint64		57
+nim	parsePacketHeader	cps/quic/packet.html#parsePacketHeader,openArray[byte],int	proc parsePacketHeader(data: openArray[byte]; offset: var int): QuicPacketHeader		95
+nim	encodePacketHeader	cps/quic/packet.html#encodePacketHeader,QuicPacketHeader,int,int	proc encodePacketHeader(header: QuicPacketHeader; payloadLen: int;\n                   packetNumberLen: int): seq[byte]		166
+nim	packetTypeToSpace	cps/quic/packet.html#packetTypeToSpace,QuicPacketType	proc packetTypeToSpace(packetType: QuicPacketType): QuicPacketNumberSpace		216
+nim	spaceToEncryptionLevel	cps/quic/packet.html#spaceToEncryptionLevel,QuicPacketNumberSpace	proc spaceToEncryptionLevel(space: QuicPacketNumberSpace): QuicEncryptionLevel		225
+nim	describePacketType	cps/quic/packet.html#describePacketType,QuicPacketType	proc describePacketType(packetType: QuicPacketType): string		232
+nim	parseVersionNegotiationPacket	cps/quic/packet.html#parseVersionNegotiationPacket,openArray[byte]	proc parseVersionNegotiationPacket(data: openArray[byte]): tuple[firstByte: byte,\n    destinationConnId: seq[byte], sourceConnId: seq[byte],\n    supportedVersions: seq[uint32]]		242
+nim	encodeVersionNegotiationPacket	cps/quic/packet.html#encodeVersionNegotiationPacket,openArray[byte],openArray[byte],openArray[uint32],byte	proc encodeVersionNegotiationPacket(sourceConnId: openArray[byte];\n                               destinationConnId: openArray[byte];\n                               supportedVersions: openArray[uint32];\n                               firstByte: byte = 0xC0'u8): seq[byte]		303
+nim	encodeCoalescedPackets	cps/quic/packet.html#encodeCoalescedPackets,openArray[seq[byte]]	proc encodeCoalescedPackets(packets: openArray[seq[byte]]): seq[byte]		333
+nim	splitCoalescedPackets	cps/quic/packet.html#splitCoalescedPackets,openArray[byte],int	proc splitCoalescedPackets(datagram: openArray[byte]; shortHeaderDcidLen: int = 0): seq[\n    seq[byte]]		340
+nim	encodeRetryPacket	cps/quic/packet.html#encodeRetryPacket,uint32,openArray[byte],openArray[byte],openArray[byte],openArray[byte],byte	proc encodeRetryPacket(version: uint32; destinationConnId: openArray[byte];\n                  sourceConnId: openArray[byte]; token: openArray[byte];\n                  originalDestinationConnId: openArray[byte];\n                  firstByte: byte = 0xF0'u8): seq[byte]		385
+nim	parseRetryPacket	cps/quic/packet.html#parseRetryPacket,openArray[byte]	proc parseRetryPacket(data: openArray[byte]): QuicRetryPacket		428
+nim	validateRetryPacketIntegrity	cps/quic/packet.html#validateRetryPacketIntegrity,openArray[byte],openArray[byte]	proc validateRetryPacketIntegrity(rawPacket: openArray[byte];\n                             originalDestinationConnId: openArray[byte]): bool		472
+nim	generateStatelessReset	cps/quic/packet.html#generateStatelessReset,openArray[byte],int	proc generateStatelessReset(resetToken: openArray[byte]; totalLen: int = 43): seq[\n    byte]		499
+nim	isStatelessResetCandidate	cps/quic/packet.html#isStatelessResetCandidate,openArray[byte],openArray[byte]	proc isStatelessResetCandidate(datagram: openArray[byte]; resetToken: openArray[byte]): bool		515

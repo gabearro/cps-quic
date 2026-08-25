@@ -53,8 +53,12 @@ ownership. Native TLS bindings identify the BoringSSL operation they expose.
 
 ```sh
 nimble checkDocs
+nimble docs
 nimble test
 ```
+
+The generated Nim API reference is committed under `docs/api`; open
+`docs/api/theindex.html` to search exported symbols and their `##` docstrings.
 
 Use deterministic vectors for codecs and crypto. Use state-driven tests for
 ACK, loss, PTO, migration, Retry, key updates, and stream limits. Live interop

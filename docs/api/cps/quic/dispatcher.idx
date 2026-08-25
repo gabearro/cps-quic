@@ -1,0 +1,15 @@
+nimTitle	dispatcher	cps/quic/dispatcher.html	module cps/quic/dispatcher		0
+nim	QuicConnectionDirectory	cps/quic/dispatcher.html#QuicConnectionDirectory	type QuicConnectionDirectory		10
+nim	QuicDatagramHandler	cps/quic/dispatcher.html#QuicDatagramHandler	type QuicDatagramHandler		14
+nim	QuicDispatcher	cps/quic/dispatcher.html#QuicDispatcher	type QuicDispatcher		16
+nim	newQuicConnectionDirectory	cps/quic/dispatcher.html#newQuicConnectionDirectory	proc newQuicConnectionDirectory(): QuicConnectionDirectory		25
+nim	register	cps/quic/dispatcher.html#register,QuicConnectionDirectory,string,string,int	proc register(dir: QuicConnectionDirectory; dcidHex: string; address: string;\n         port: int)		32
+nim	retire	cps/quic/dispatcher.html#retire,QuicConnectionDirectory,string	proc retire(dir: QuicConnectionDirectory; dcidHex: string)		42
+nim	updatePath	cps/quic/dispatcher.html#updatePath,QuicConnectionDirectory,string,string,int	proc updatePath(dir: QuicConnectionDirectory; dcidHex: string; address: string;\n           port: int)		55
+nim	lookupByDcid	cps/quic/dispatcher.html#lookupByDcid,QuicConnectionDirectory,string	proc lookupByDcid(dir: QuicConnectionDirectory; dcidHex: string): string		64
+nim	lookupByPath	cps/quic/dispatcher.html#lookupByPath,QuicConnectionDirectory,string,int	proc lookupByPath(dir: QuicConnectionDirectory; address: string; port: int): string		72
+nim	newQuicDispatcher	cps/quic/dispatcher.html#newQuicDispatcher,string,int,QuicDatagramHandler,int,Domain,int	proc newQuicDispatcher(bindHost: string; bindPort: int;\n                  onDatagram: QuicDatagramHandler; maxDatagramSize: int = 2048;\n                  domain: Domain = AF_INET; socketBufferSize: int = 1024 * 1024): QuicDispatcher		81
+nim	start	cps/quic/dispatcher.html#start,QuicDispatcher	proc start(d: QuicDispatcher)		98
+nim	stop	cps/quic/dispatcher.html#stop,QuicDispatcher,bool	proc stop(d: QuicDispatcher; closeSocket: bool = false)		127
+nim	sendDatagram	cps/quic/dispatcher.html#sendDatagram,QuicDispatcher,seq[byte],string,int	proc sendDatagram(d: QuicDispatcher; data: seq[byte]; address: string; port: int): CpsVoidFuture		138
+nim	trySendDatagram	cps/quic/dispatcher.html#trySendDatagram,QuicDispatcher,openArray[byte],string,int	proc trySendDatagram(d: QuicDispatcher; data: openArray[byte]; address: string;\n                port: int): bool		143

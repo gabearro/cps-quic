@@ -1,0 +1,20 @@
+nimTitle	recovery	cps/quic/recovery.html	module cps/quic/recovery		0
+nim	QuicGranularityMicros	cps/quic/recovery.html#QuicGranularityMicros	const QuicGranularityMicros		4
+nim	QuicInitialRttMicros	cps/quic/recovery.html#QuicInitialRttMicros	const QuicInitialRttMicros		5
+nim	QuicMinPtoMicros	cps/quic/recovery.html#QuicMinPtoMicros	const QuicMinPtoMicros		6
+nim	qccNewReno	cps/quic/recovery.html#qccNewReno	QuicCongestionController.qccNewReno		9
+nim	qccCubic	cps/quic/recovery.html#qccCubic	QuicCongestionController.qccCubic		9
+nim	qccBbr	cps/quic/recovery.html#qccBbr	QuicCongestionController.qccBbr		9
+nim	QuicCongestionController	cps/quic/recovery.html#QuicCongestionController	enum QuicCongestionController		9
+nim	QuicRecoveryState	cps/quic/recovery.html#QuicRecoveryState	object QuicRecoveryState		14
+nim	initRecoveryState	cps/quic/recovery.html#initRecoveryState,int,QuicCongestionController	proc initRecoveryState(maxDatagramSize: int = 1200;\n                  controller: QuicCongestionController = qccCubic): QuicRecoveryState		29
+nim	setCongestionController	cps/quic/recovery.html#setCongestionController,QuicRecoveryState,QuicCongestionController	proc setCongestionController(st: var QuicRecoveryState;\n                        controller: QuicCongestionController)		49
+nim	onPacketSent	cps/quic/recovery.html#onPacketSent,QuicRecoveryState,int,bool	proc onPacketSent(st: var QuicRecoveryState; packetBytes: int; ackEliciting: bool)		53
+nim	updateRtt	cps/quic/recovery.html#updateRtt,QuicRecoveryState,int64,int64	proc updateRtt(st: var QuicRecoveryState; latestRttMicros: int64;\n          ackDelayMicros: int64 = 0)		58
+nim	onPacketAcked	cps/quic/recovery.html#onPacketAcked,QuicRecoveryState,int	proc onPacketAcked(st: var QuicRecoveryState; packetBytes: int)		78
+nim	onPacketLost	cps/quic/recovery.html#onPacketLost,QuicRecoveryState,int	proc onPacketLost(st: var QuicRecoveryState; packetBytes: int)		101
+nim	onPersistentCongestion	cps/quic/recovery.html#onPersistentCongestion,QuicRecoveryState	proc onPersistentCongestion(st: var QuicRecoveryState)		109
+nim	currentPtoMicros	cps/quic/recovery.html#currentPtoMicros,QuicRecoveryState,int64	proc currentPtoMicros(st: QuicRecoveryState; maxAckDelayMicros: int64 = 0): int64		115
+nim	onPtoExpired	cps/quic/recovery.html#onPtoExpired,QuicRecoveryState	proc onPtoExpired(st: var QuicRecoveryState)		128
+nim	congestionWindowAvailable	cps/quic/recovery.html#congestionWindowAvailable,QuicRecoveryState	proc congestionWindowAvailable(st: QuicRecoveryState): int		132
+nim	pacingDelayMicros	cps/quic/recovery.html#pacingDelayMicros,QuicRecoveryState,int	proc pacingDelayMicros(st: QuicRecoveryState; packetBytes: int): int64		136

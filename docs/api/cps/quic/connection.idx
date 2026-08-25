@@ -1,0 +1,94 @@
+nimTitle	connection	cps/quic/connection.html	module cps/quic/connection		0
+nim	QuicMaxCryptoBufferPerLevelBytes	cps/quic/connection.html#QuicMaxCryptoBufferPerLevelBytes	const QuicMaxCryptoBufferPerLevelBytes		18
+nim	QuicMaxIncomingDatagramQueueLen	cps/quic/connection.html#QuicMaxIncomingDatagramQueueLen	const QuicMaxIncomingDatagramQueueLen		19
+nim	QuicMaxIncomingDatagramQueueBytes	cps/quic/connection.html#QuicMaxIncomingDatagramQueueBytes	const QuicMaxIncomingDatagramQueueBytes		20
+nim	qcrClient	cps/quic/connection.html#qcrClient	QuicConnectionRole.qcrClient		24
+nim	qcrServer	cps/quic/connection.html#qcrServer	QuicConnectionRole.qcrServer		24
+nim	QuicConnectionRole	cps/quic/connection.html#QuicConnectionRole	enum QuicConnectionRole		24
+nim	qcsInitial	cps/quic/connection.html#qcsInitial	QuicConnectionState.qcsInitial		28
+nim	qcsHandshaking	cps/quic/connection.html#qcsHandshaking	QuicConnectionState.qcsHandshaking		28
+nim	qcsActive	cps/quic/connection.html#qcsActive	QuicConnectionState.qcsActive		28
+nim	qcsDraining	cps/quic/connection.html#qcsDraining	QuicConnectionState.qcsDraining		28
+nim	qcsClosed	cps/quic/connection.html#qcsClosed	QuicConnectionState.qcsClosed		28
+nim	QuicConnectionState	cps/quic/connection.html#QuicConnectionState	enum QuicConnectionState		28
+nim	QuicQlogSink	cps/quic/connection.html#QuicQlogSink	type QuicQlogSink		35
+nim	QuicQlogEventSink	cps/quic/connection.html#QuicQlogEventSink	type QuicQlogEventSink		36
+nim	qhsInitial	cps/quic/connection.html#qhsInitial	QuicHandshakeState.qhsInitial		38
+nim	qhsHandshake	cps/quic/connection.html#qhsHandshake	QuicHandshakeState.qhsHandshake		38
+nim	qhsOneRtt	cps/quic/connection.html#qhsOneRtt	QuicHandshakeState.qhsOneRtt		38
+nim	qhsClosed	cps/quic/connection.html#qhsClosed	QuicHandshakeState.qhsClosed		38
+nim	QuicHandshakeState	cps/quic/connection.html#QuicHandshakeState	enum QuicHandshakeState		38
+nim	QuicQlogEvent	cps/quic/connection.html#QuicQlogEvent	object QuicQlogEvent		44
+nim	QuicConnectionStats	cps/quic/connection.html#QuicConnectionStats	object QuicConnectionStats		52
+nim	QuicPacketProtectionKeys	cps/quic/connection.html#QuicPacketProtectionKeys	object QuicPacketProtectionKeys		70
+nim	QuicSentPacket	cps/quic/connection.html#QuicSentPacket	object QuicSentPacket		77
+nim	QuicPiggybackControlBatch	cps/quic/connection.html#QuicPiggybackControlBatch	object QuicPiggybackControlBatch		91
+nim	QuicConnection	cps/quic/connection.html#QuicConnection	type QuicConnection		96
+nim	noteActivity	cps/quic/connection.html#noteActivity,QuicConnection,int64	proc noteActivity(conn: QuicConnection; atMicros: int64 = 0'i64)		206
+nim	enterDraining	cps/quic/connection.html#enterDraining,QuicConnection,int64	proc enterDraining(conn: QuicConnection; atMicros: int64 = 0'i64)		212
+nim	setCloseReason	cps/quic/connection.html#setCloseReason,QuicConnection,uint64,string	proc setCloseReason(conn: QuicConnection; errorCode: uint64 = 0'u64;\n               reason: string = "")		223
+nim	encryptionLevelForSpace	cps/quic/connection.html#encryptionLevelForSpace,QuicPacketNumberSpace	proc encryptionLevelForSpace(space: QuicPacketNumberSpace): QuicEncryptionLevel		267
+nim	setLevelReadSecret	cps/quic/connection.html#setLevelReadSecret,QuicConnection,QuicEncryptionLevel,openArray[byte]	proc setLevelReadSecret(conn: QuicConnection; level: QuicEncryptionLevel;\n                   secret: openArray[byte])		274
+nim	setLevelWriteSecret	cps/quic/connection.html#setLevelWriteSecret,QuicConnection,QuicEncryptionLevel,openArray[byte]	proc setLevelWriteSecret(conn: QuicConnection; level: QuicEncryptionLevel;\n                    secret: openArray[byte])		302
+nim	setPacketCipher	cps/quic/connection.html#setPacketCipher,QuicConnection,QuicPacketCipher	proc setPacketCipher(conn: QuicConnection; cipher: QuicPacketCipher)		338
+nim	setPacketCipherSuite	cps/quic/connection.html#setPacketCipherSuite,QuicConnection,QuicPacketCipher,QuicHkdfHash	proc setPacketCipherSuite(conn: QuicConnection; cipher: QuicPacketCipher;\n                     hashAlg: QuicHkdfHash)		343
+nim	newQuicConnection	cps/quic/connection.html#newQuicConnection,QuicConnectionRole,openArray[byte],openArray[byte],string,int,uint32,QuicQlogSink,QuicQlogEventSink,proc(string)	proc newQuicConnection(role: QuicConnectionRole; localConnId: openArray[byte];\n                  peerConnId: openArray[byte]; peerAddress: string;\n                  peerPort: int; version: uint32 = QuicVersion1;\n                  qlogSink: QuicQlogSink = nil;\n                  qlogEventSink: QuicQlogEventSink = nil;\n                  tlsKeyLogCallback: proc (line: string) {.closure.} = nil): QuicConnection		351
+nim	setInitialSecretConnectionId	cps/quic/connection.html#setInitialSecretConnectionId,QuicConnection,openArray[byte]	proc setInitialSecretConnectionId(conn: QuicConnection; cid: openArray[byte])		470
+nim	originalDestinationConnectionIdForValidation	cps/quic/connection.html#originalDestinationConnectionIdForValidation,QuicConnection	proc originalDestinationConnectionIdForValidation(conn: QuicConnection): seq[byte]		478
+nim	onRetryReceived	cps/quic/connection.html#onRetryReceived,QuicConnection,openArray[byte],openArray[byte]	proc onRetryReceived(conn: QuicConnection; retrySourceConnId: openArray[byte];\n                retryToken: openArray[byte])		486
+nim	getOrCreateStream	cps/quic/connection.html#getOrCreateStream,QuicConnection,uint64	proc getOrCreateStream(conn: QuicConnection; streamId: uint64): QuicStream		594
+nim	isRetiredPeerStream	cps/quic/connection.html#isRetiredPeerStream,QuicConnection,uint64	proc isRetiredPeerStream(conn: QuicConnection; streamId: uint64): bool		617
+nim	configureReceiveDataWindow	cps/quic/connection.html#configureReceiveDataWindow,QuicConnection,uint64	proc configureReceiveDataWindow(conn: QuicConnection; window: uint64)		649
+nim	configureReceiveStreamLimits	cps/quic/connection.html#configureReceiveStreamLimits,QuicConnection,uint64,uint64	proc configureReceiveStreamLimits(conn: QuicConnection; bidiLimit: uint64;\n                             uniLimit: uint64)		656
+nim	maybeRetirePeerStream	cps/quic/connection.html#maybeRetirePeerStream,QuicConnection,uint64	proc maybeRetirePeerStream(conn: QuicConnection; streamId: uint64)		695
+nim	openLocalBidiStream	cps/quic/connection.html#openLocalBidiStream,QuicConnection	proc openLocalBidiStream(conn: QuicConnection): QuicStream		765
+nim	openLocalUniStream	cps/quic/connection.html#openLocalUniStream,QuicConnection	proc openLocalUniStream(conn: QuicConnection): QuicStream		777
+nim	ptoExpiredSpaces	cps/quic/connection.html#ptoExpiredSpaces,QuicConnection,int64	proc ptoExpiredSpaces(conn: QuicConnection; nowMicros: int64): seq[\n    QuicPacketNumberSpace]		860
+nim	queuePtoProbe	cps/quic/connection.html#queuePtoProbe,QuicConnection,QuicPacketNumberSpace	proc queuePtoProbe(conn: QuicConnection; space: QuicPacketNumberSpace)		869
+nim	nextPendingSendIsAckEliciting	cps/quic/connection.html#nextPendingSendIsAckEliciting,QuicConnection	proc nextPendingSendIsAckEliciting(conn: QuicConnection): bool		892
+nim	consumePtoCwndBypassAllowance	cps/quic/connection.html#consumePtoCwndBypassAllowance,QuicConnection	proc consumePtoCwndBypassAllowance(conn: QuicConnection): bool		899
+nim	consumePendingAcks	cps/quic/connection.html#consumePendingAcks,QuicConnection,QuicPacketNumberSpace	proc consumePendingAcks(conn: QuicConnection; space: QuicPacketNumberSpace): seq[\n    uint64]		910
+nim	consumeStandaloneAcks	cps/quic/connection.html#consumeStandaloneAcks,QuicConnection,QuicPacketNumberSpace,int64	proc consumeStandaloneAcks(conn: QuicConnection; space: QuicPacketNumberSpace;\n                      currentMicros: int64): seq[uint64]		917
+nim	delayedAckWaitMs	cps/quic/connection.html#delayedAckWaitMs,QuicConnection,int64	proc delayedAckWaitMs(conn: QuicConnection; currentMicros: int64): int		930
+nim	buildAckFrame	cps/quic/connection.html#buildAckFrame,seq[uint64]	proc buildAckFrame(ackedPns: seq[uint64]): QuicFrame		941
+nim	queueCryptoData	cps/quic/connection.html#queueCryptoData,QuicConnection,QuicEncryptionLevel,openArray[byte]	proc queueCryptoData(conn: QuicConnection; level: QuicEncryptionLevel;\n                data: openArray[byte])		1223
+nim	drainCryptoFrames	cps/quic/connection.html#drainCryptoFrames,QuicConnection,QuicEncryptionLevel,int	proc drainCryptoFrames(conn: QuicConnection; level: QuicEncryptionLevel;\n                  maxFrameData: int = 1024): seq[QuicFrame]		1232
+nim	ingestCryptoData	cps/quic/connection.html#ingestCryptoData,QuicConnection,QuicEncryptionLevel,uint64,openArray[byte]	proc ingestCryptoData(conn: QuicConnection; level: QuicEncryptionLevel;\n                 offset: uint64; data: openArray[byte])		1256
+nim	takeCryptoData	cps/quic/connection.html#takeCryptoData,QuicConnection,QuicEncryptionLevel	proc takeCryptoData(conn: QuicConnection; level: QuicEncryptionLevel): seq[byte]		1303
+nim	popPeerTokens	cps/quic/connection.html#popPeerTokens,QuicConnection	proc popPeerTokens(conn: QuicConnection): seq[seq[byte]]		1311
+nim	setActiveRetryToken	cps/quic/connection.html#setActiveRetryToken,QuicConnection,openArray[byte]	proc setActiveRetryToken(conn: QuicConnection; token: openArray[byte])		1316
+nim	setExpectedRetrySourceConnectionId	cps/quic/connection.html#setExpectedRetrySourceConnectionId,QuicConnection,openArray[byte]	proc setExpectedRetrySourceConnectionId(conn: QuicConnection; cid: openArray[byte])		1322
+nim	validatePeerTransportParameters	cps/quic/connection.html#validatePeerTransportParameters,QuicConnection,QuicTransportParameters	proc validatePeerTransportParameters(conn: QuicConnection;\n                                tp: QuicTransportParameters): string		1326
+nim	peerConnectionIdForSequence	cps/quic/connection.html#peerConnectionIdForSequence,QuicConnection,uint64	proc peerConnectionIdForSequence(conn: QuicConnection; sequence: uint64): seq[byte]		1371
+nim	isPeerConnectionIdRetired	cps/quic/connection.html#isPeerConnectionIdRetired,QuicConnection,uint64	proc isPeerConnectionIdRetired(conn: QuicConnection; sequence: uint64): bool		1377
+nim	activatePeerTransportParameters	cps/quic/connection.html#activatePeerTransportParameters,QuicConnection,QuicTransportParameters	proc activatePeerTransportParameters(conn: QuicConnection;\n                                tp: QuicTransportParameters)		1381
+nim	applyReceivedFrame	cps/quic/connection.html#applyReceivedFrame,QuicConnection,QuicFrame,QuicPacketNumberSpace,string,int	proc applyReceivedFrame(conn: QuicConnection; frame: QuicFrame;\n                   frameSpace: QuicPacketNumberSpace = qpnsApplication;\n                   peerAddress: string = ""; peerPort: int = 0)		1394
+nim	rotate1RttKeyPhase	cps/quic/connection.html#rotate1RttKeyPhase,QuicConnection	proc rotate1RttKeyPhase(conn: QuicConnection)		1644
+nim	decodeUnprotectedPacket	cps/quic/connection.html#decodeUnprotectedPacket,QuicConnection,openArray[byte]	proc decodeUnprotectedPacket(conn: QuicConnection; packetBytes: openArray[byte]): QuicPacket		1759
+nim	encodeUnprotectedPacket	cps/quic/connection.html#encodeUnprotectedPacket,QuicConnection,QuicPacketType,openArray[QuicFrame]	proc encodeUnprotectedPacket(conn: QuicConnection; packetType: QuicPacketType;\n                        frames: openArray[QuicFrame]): seq[byte]		1762
+nim	canEncodePacketType	cps/quic/connection.html#canEncodePacketType,QuicConnection,QuicPacketType	proc canEncodePacketType(conn: QuicConnection; packetType: QuicPacketType): bool		1821
+nim	encodeProtectedPacket	cps/quic/connection.html#encodeProtectedPacket,QuicConnection,QuicPacketType,openArray[QuicFrame]	proc encodeProtectedPacket(conn: QuicConnection; packetType: QuicPacketType;\n                      frames: openArray[QuicFrame]): seq[byte]		1831
+nim	decodeProtectedPacket	cps/quic/connection.html#decodeProtectedPacket,QuicConnection,openArray[byte]	proc decodeProtectedPacket(conn: QuicConnection; packetBytes: openArray[byte]): QuicPacket		1940
+nim	isStatelessResetFromPeer	cps/quic/connection.html#isStatelessResetFromPeer,QuicConnection,openArray[byte]	proc isStatelessResetFromPeer(conn: QuicConnection; datagram: openArray[byte]): bool		2132
+nim	onPacketReceived	cps/quic/connection.html#onPacketReceived,QuicConnection,QuicPacket,string,int	proc onPacketReceived(conn: QuicConnection; packet: QuicPacket;\n                 peerAddress: string = ""; peerPort: int = 0)		2144
+nim	queueDatagramForSend	cps/quic/connection.html#queueDatagramForSend,QuicConnection,openArray[byte]	proc queueDatagramForSend(conn: QuicConnection; payload: openArray[byte])		2236
+nim	queueDatagramForSendFront	cps/quic/connection.html#queueDatagramForSendFront,QuicConnection,openArray[byte]	proc queueDatagramForSendFront(conn: QuicConnection; payload: openArray[byte])		2242
+nim	notePacketActuallySent	cps/quic/connection.html#notePacketActuallySent,QuicConnection	proc notePacketActuallySent(conn: QuicConnection)		2258
+nim	popOutgoingDatagrams	cps/quic/connection.html#popOutgoingDatagrams,QuicConnection	proc popOutgoingDatagrams(conn: QuicConnection): seq[seq[byte]]		2285
+nim	beginStreamSendBatch	cps/quic/connection.html#beginStreamSendBatch,QuicConnection	proc beginStreamSendBatch(conn: QuicConnection)		2290
+nim	endStreamSendBatch	cps/quic/connection.html#endStreamSendBatch,QuicConnection	proc endStreamSendBatch(conn: QuicConnection)		2296
+nim	streamSendBatchActive	cps/quic/connection.html#streamSendBatchActive,QuicConnection	proc streamSendBatchActive(conn: QuicConnection): bool		2301
+nim	popPendingControlFrames	cps/quic/connection.html#popPendingControlFrames,QuicConnection	proc popPendingControlFrames(conn: QuicConnection): seq[QuicFrame]		2305
+nim	takePiggybackControlFrames	cps/quic/connection.html#takePiggybackControlFrames,QuicConnection	proc takePiggybackControlFrames(conn: QuicConnection): QuicPiggybackControlBatch		2310
+nim	drainSendStreamFrames	cps/quic/connection.html#drainSendStreamFrames,QuicConnection,int,int	proc drainSendStreamFrames(conn: QuicConnection; maxFrameData: int = 1024;\n                      maxFrames: int = 0): seq[QuicFrame]		2324
+nim	popPendingRetransmitFrames	cps/quic/connection.html#popPendingRetransmitFrames,QuicConnection,QuicPacketNumberSpace,int	proc popPendingRetransmitFrames(conn: QuicConnection; space: QuicPacketNumberSpace;\n                           maxFrames: int = 0): seq[QuicFrame]		2357
+nim	popIncomingDatagrams	cps/quic/connection.html#popIncomingDatagrams,QuicConnection	proc popIncomingDatagrams(conn: var QuicConnection): seq[seq[byte]]		2376
+nim	closeConnection	cps/quic/connection.html#closeConnection,QuicConnection	proc closeConnection(conn: QuicConnection)		2382
+nim	enable0Rtt	cps/quic/connection.html#enable0Rtt,QuicConnection,bool	proc enable0Rtt(conn: QuicConnection; enabled: bool = true)		2389
+nim	on0RttAccepted	cps/quic/connection.html#on0RttAccepted,QuicConnection	proc on0RttAccepted(conn: QuicConnection)		2393
+nim	on0RttRejected	cps/quic/connection.html#on0RttRejected,QuicConnection	proc on0RttRejected(conn: QuicConnection)		2397
+nim	is0RttUsable	cps/quic/connection.html#is0RttUsable,QuicConnection	proc is0RttUsable(conn: QuicConnection): bool		2401
+nim	noteDatagramReceived	cps/quic/connection.html#noteDatagramReceived,QuicConnection,int,string,int	proc noteDatagramReceived(conn: QuicConnection; datagramBytes: int;\n                     peerAddress: string = ""; peerPort: int = 0)		2418
+nim	canSendOnPath	cps/quic/connection.html#canSendOnPath,QuicConnection,string,int,int	proc canSendOnPath(conn: QuicConnection; peerAddress: string; peerPort: int;\n              datagramBytes: int): bool		2432
+nim	noteDatagramSentOnPath	cps/quic/connection.html#noteDatagramSentOnPath,QuicConnection,string,int,int	proc noteDatagramSentOnPath(conn: QuicConnection; peerAddress: string; peerPort: int;\n                       datagramBytes: int)		2444
+nim	snapshotStats	cps/quic/connection.html#snapshotStats,QuicConnection	proc snapshotStats(conn: QuicConnection): QuicConnectionStats		2453

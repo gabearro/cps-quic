@@ -1,0 +1,21 @@
+nimTitle	tlsquic	cps/quic/tlsquic.html	module cps/quic/tlsquic		0
+nim	SslEncryptionLevel	cps/quic/tlsquic.html#SslEncryptionLevel	enum SslEncryptionLevel		11
+nim	SslCipher	cps/quic/tlsquic.html#SslCipher	object SslCipher		17
+nim	SslQuicSetReadSecretCb	cps/quic/tlsquic.html#SslQuicSetReadSecretCb	type SslQuicSetReadSecretCb		19
+nim	SslQuicSetWriteSecretCb	cps/quic/tlsquic.html#SslQuicSetWriteSecretCb	type SslQuicSetWriteSecretCb		24
+nim	SslQuicAddHandshakeDataCb	cps/quic/tlsquic.html#SslQuicAddHandshakeDataCb	type SslQuicAddHandshakeDataCb		29
+nim	SslQuicFlushFlightCb	cps/quic/tlsquic.html#SslQuicFlushFlightCb	type SslQuicFlushFlightCb		33
+nim	SslQuicSendAlertCb	cps/quic/tlsquic.html#SslQuicSendAlertCb	type SslQuicSendAlertCb		34
+nim	SslQuicMethod	cps/quic/tlsquic.html#SslQuicMethod	object SslQuicMethod		38
+nim	SSL_CTX_set_quic_method	cps/quic/tlsquic.html#SSL_CTX_set_quic_method,SslCtx,ptr.SslQuicMethod	proc SSL_CTX_set_quic_method(ctx: SslCtx; quicMethod: ptr SslQuicMethod): cint		46
+nim	SSL_set_quic_method	cps/quic/tlsquic.html#SSL_set_quic_method,SslPtr,ptr.SslQuicMethod	proc SSL_set_quic_method(ssl: SslPtr; quicMethod: ptr SslQuicMethod): cint		51
+nim	SSL_set_quic_transport_params	cps/quic/tlsquic.html#SSL_set_quic_transport_params,SslPtr,ptr.uint8,csize_t	proc SSL_set_quic_transport_params(ssl: SslPtr; params: ptr uint8; paramsLen: csize_t): cint		56
+nim	SSL_get_peer_quic_transport_params	cps/quic/tlsquic.html#SSL_get_peer_quic_transport_params,SslPtr,ptr.ptr.uint8,ptr.csize_t	proc SSL_get_peer_quic_transport_params(ssl: SslPtr; outParams: ptr ptr uint8;\n                                   outLen: ptr csize_t)		62
+nim	SSL_provide_quic_data	cps/quic/tlsquic.html#SSL_provide_quic_data,SslPtr,SslEncryptionLevel,ptr.uint8,csize_t	proc SSL_provide_quic_data(ssl: SslPtr; level: SslEncryptionLevel; data: ptr uint8;\n                      dataLen: csize_t): cint		68
+nim	SSL_process_quic_post_handshake	cps/quic/tlsquic.html#SSL_process_quic_post_handshake,SslPtr	proc SSL_process_quic_post_handshake(ssl: SslPtr): cint		75
+nim	SSL_quic_read_level	cps/quic/tlsquic.html#SSL_quic_read_level,SslPtr	proc SSL_quic_read_level(ssl: SslPtr): SslEncryptionLevel		79
+nim	SSL_quic_write_level	cps/quic/tlsquic.html#SSL_quic_write_level,SslPtr	proc SSL_quic_write_level(ssl: SslPtr): SslEncryptionLevel		83
+nim	SSL_quic_max_handshake_flight_len	cps/quic/tlsquic.html#SSL_quic_max_handshake_flight_len,SslPtr,SslEncryptionLevel	proc SSL_quic_max_handshake_flight_len(ssl: SslPtr; level: SslEncryptionLevel): csize_t		87
+nim	SSL_CIPHER_get_id	cps/quic/tlsquic.html#SSL_CIPHER_get_id,ptr.SslCipher	proc SSL_CIPHER_get_id(cipher: ptr SslCipher): culong		92
+nim	quicLevelFromSpace	cps/quic/tlsquic.html#quicLevelFromSpace,QuicPacketNumberSpace	proc quicLevelFromSpace(space: QuicPacketNumberSpace): SslEncryptionLevel		95
+nim	spaceFromQuicLevel	cps/quic/tlsquic.html#spaceFromQuicLevel,SslEncryptionLevel	proc spaceFromQuicLevel(level: SslEncryptionLevel): QuicPacketNumberSpace		102

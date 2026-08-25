@@ -108,8 +108,12 @@ APIs, ownership, protocol state, or execution behavior.
 ```sh
 nimble install -d -y
 nimble checkDocs
+nimble docs
 nimble test
 ```
+
+`nimble docs` writes the generated API reference to
+[`docs/api/theindex.html`](docs/api/theindex.html).
 
 The test suite includes RFC vectors, frame round-trips, transport-parameter
 validation, and deterministic recovery/loss scenarios.

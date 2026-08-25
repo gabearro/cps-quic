@@ -1,0 +1,10 @@
+nimTitle	varint	cps/quic/varint.html	module cps/quic/varint		0
+nim	QuicVarIntMax1	cps/quic/varint.html#QuicVarIntMax1	const QuicVarIntMax1		6
+nim	QuicVarIntMax2	cps/quic/varint.html#QuicVarIntMax2	const QuicVarIntMax2		7
+nim	QuicVarIntMax4	cps/quic/varint.html#QuicVarIntMax4	const QuicVarIntMax4		8
+nim	QuicVarIntMax8	cps/quic/varint.html#QuicVarIntMax8	const QuicVarIntMax8		9
+nim	quicVarIntLen	cps/quic/varint.html#quicVarIntLen,uint64	proc quicVarIntLen(v: uint64): int		11
+nim	appendQuicVarInt	cps/quic/varint.html#appendQuicVarInt,seq[byte],uint64	proc appendQuicVarInt(dst: var seq[byte]; v: uint64)		24
+nim	encodeQuicVarInt	cps/quic/varint.html#encodeQuicVarInt,uint64	proc encodeQuicVarInt(v: uint64): seq[byte]		49
+nim	quicVarIntEncodedLen	cps/quic/varint.html#quicVarIntEncodedLen,byte	proc quicVarIntEncodedLen(firstByte: byte): int		54
+nim	decodeQuicVarInt	cps/quic/varint.html#decodeQuicVarInt,openArray[byte],int	proc decodeQuicVarInt(data: openArray[byte]; offset: var int): uint64		58

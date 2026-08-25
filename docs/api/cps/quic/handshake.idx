@@ -1,0 +1,22 @@
+nimTitle	handshake	cps/quic/handshake.html	module cps/quic/handshake		0
+nim	hsInitial	cps/quic/handshake.html#hsInitial	QuicHandshakeLifecycleState.hsInitial		8
+nim	hsHandshake	cps/quic/handshake.html#hsHandshake	QuicHandshakeLifecycleState.hsHandshake		8
+nim	hs1Rtt	cps/quic/handshake.html#hs1Rtt	QuicHandshakeLifecycleState.hs1Rtt		8
+nim	hsConfirmed	cps/quic/handshake.html#hsConfirmed	QuicHandshakeLifecycleState.hsConfirmed		8
+nim	hsClosed	cps/quic/handshake.html#hsClosed	QuicHandshakeLifecycleState.hsClosed		8
+nim	QuicHandshakeLifecycleState	cps/quic/handshake.html#QuicHandshakeLifecycleState	enum QuicHandshakeLifecycleState		8
+nim	HandshakeActions	cps/quic/handshake.html#HandshakeActions	object HandshakeActions		15
+nim	QuicHandshakeContext	cps/quic/handshake.html#QuicHandshakeContext	type QuicHandshakeContext		23
+nim	driveHandshake	cps/quic/handshake.html#driveHandshake,QuicConnection,int64	proc driveHandshake(conn: QuicConnection; nowMicros: int64): HandshakeActions		55
+nim	ingestCrypto	cps/quic/handshake.html#ingestCrypto,QuicConnection,QuicEncryptionLevel,uint64,openArray[byte]	proc ingestCrypto(conn: QuicConnection; level: QuicEncryptionLevel; offset: uint64;\n             bytes: openArray[byte])		65
+nim	newQuicHandshakeContext	cps/quic/handshake.html#newQuicHandshakeContext,QuicTransportParameters,QuicConnection	proc newQuicHandshakeContext(localTransportParameters: QuicTransportParameters;\n                        boundConn: QuicConnection = nil): QuicHandshakeContext		75
+nim	queueCryptoData	cps/quic/handshake.html#queueCryptoData,QuicHandshakeContext,QuicEncryptionLevel,openArray[byte],bool	proc queueCryptoData(ctx: QuicHandshakeContext; level: QuicEncryptionLevel;\n                data: openArray[byte]; outgoing: bool)		101
+nim	takeCryptoData	cps/quic/handshake.html#takeCryptoData,QuicHandshakeContext,QuicEncryptionLevel,bool	proc takeCryptoData(ctx: QuicHandshakeContext; level: QuicEncryptionLevel;\n               outgoing: bool): seq[byte]		122
+nim	setReadSecret	cps/quic/handshake.html#setReadSecret,QuicHandshakeContext,QuicEncryptionLevel,openArray[byte]	proc setReadSecret(ctx: QuicHandshakeContext; level: QuicEncryptionLevel;\n              secret: openArray[byte])		147
+nim	setWriteSecret	cps/quic/handshake.html#setWriteSecret,QuicHandshakeContext,QuicEncryptionLevel,openArray[byte]	proc setWriteSecret(ctx: QuicHandshakeContext; level: QuicEncryptionLevel;\n               secret: openArray[byte])		159
+nim	setPeerTransportParameters	cps/quic/handshake.html#setPeerTransportParameters,QuicHandshakeContext,openArray[byte]	proc setPeerTransportParameters(ctx: QuicHandshakeContext; raw: openArray[byte])		171
+nim	SslPtr	cps/quic/handshake.html#SslPtr	type SslPtr		356
+nim	attachQuicTls	cps/quic/handshake.html#attachQuicTls,SslPtr,QuicHandshakeContext	proc attachQuicTls(ssl: SslPtr; ctx: QuicHandshakeContext): bool		358
+nim	detachQuicTls	cps/quic/handshake.html#detachQuicTls,SslPtr	proc detachQuicTls(ssl: SslPtr)		363
+nim	provideCryptoDataToTls	cps/quic/handshake.html#provideCryptoDataToTls,SslPtr,QuicEncryptionLevel,openArray[byte]	proc provideCryptoDataToTls(ssl: SslPtr; level: QuicEncryptionLevel;\n                       data: openArray[byte]): bool		367
+nim	readPeerTransportParametersFromTls	cps/quic/handshake.html#readPeerTransportParametersFromTls,SslPtr,QuicHandshakeContext	proc readPeerTransportParametersFromTls(ssl: SslPtr; ctx: QuicHandshakeContext)		374

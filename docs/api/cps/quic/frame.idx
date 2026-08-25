@@ -1,0 +1,29 @@
+nimTitle	frame	cps/quic/frame.html	module cps/quic/frame		0
+nim	FramePadding	cps/quic/frame.html#FramePadding	const FramePadding		8
+nim	FramePing	cps/quic/frame.html#FramePing	const FramePing		9
+nim	FrameAck	cps/quic/frame.html#FrameAck	const FrameAck		10
+nim	FrameAckEcn	cps/quic/frame.html#FrameAckEcn	const FrameAckEcn		11
+nim	FrameResetStream	cps/quic/frame.html#FrameResetStream	const FrameResetStream		12
+nim	FrameStopSending	cps/quic/frame.html#FrameStopSending	const FrameStopSending		13
+nim	FrameCrypto	cps/quic/frame.html#FrameCrypto	const FrameCrypto		14
+nim	FrameNewToken	cps/quic/frame.html#FrameNewToken	const FrameNewToken		15
+nim	FrameStreamBase	cps/quic/frame.html#FrameStreamBase	const FrameStreamBase		16
+nim	FrameMaxData	cps/quic/frame.html#FrameMaxData	const FrameMaxData		17
+nim	FrameMaxStreamData	cps/quic/frame.html#FrameMaxStreamData	const FrameMaxStreamData		18
+nim	FrameMaxStreamsBidi	cps/quic/frame.html#FrameMaxStreamsBidi	const FrameMaxStreamsBidi		19
+nim	FrameMaxStreamsUni	cps/quic/frame.html#FrameMaxStreamsUni	const FrameMaxStreamsUni		20
+nim	FrameDataBlocked	cps/quic/frame.html#FrameDataBlocked	const FrameDataBlocked		21
+nim	FrameStreamDataBlocked	cps/quic/frame.html#FrameStreamDataBlocked	const FrameStreamDataBlocked		22
+nim	FrameStreamsBlockedBidi	cps/quic/frame.html#FrameStreamsBlockedBidi	const FrameStreamsBlockedBidi		23
+nim	FrameStreamsBlockedUni	cps/quic/frame.html#FrameStreamsBlockedUni	const FrameStreamsBlockedUni		24
+nim	FrameNewConnectionId	cps/quic/frame.html#FrameNewConnectionId	const FrameNewConnectionId		25
+nim	FrameRetireConnectionId	cps/quic/frame.html#FrameRetireConnectionId	const FrameRetireConnectionId		26
+nim	FramePathChallenge	cps/quic/frame.html#FramePathChallenge	const FramePathChallenge		27
+nim	FramePathResponse	cps/quic/frame.html#FramePathResponse	const FramePathResponse		28
+nim	FrameConnectionCloseTransport	cps/quic/frame.html#FrameConnectionCloseTransport	const FrameConnectionCloseTransport		29
+nim	FrameConnectionCloseApplication	cps/quic/frame.html#FrameConnectionCloseApplication	const FrameConnectionCloseApplication		30
+nim	FrameHandshakeDone	cps/quic/frame.html#FrameHandshakeDone	const FrameHandshakeDone		31
+nim	FrameDatagramBase	cps/quic/frame.html#FrameDatagramBase	const FrameDatagramBase		32
+nim	parseFrame	cps/quic/frame.html#parseFrame,openArray[byte],int	proc parseFrame(data: openArray[byte]; offset: var int): QuicFrame		58
+nim	appendFrame	cps/quic/frame.html#appendFrame,seq[byte],QuicFrame	proc appendFrame(dst: var seq[byte]; frame: QuicFrame)		263
+nim	encodeFrame	cps/quic/frame.html#encodeFrame,QuicFrame	proc encodeFrame(frame: QuicFrame): seq[byte]		366

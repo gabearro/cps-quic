@@ -1,0 +1,24 @@
+nimTitle	transport_params	cps/quic/transport_params.html	module cps/quic/transport_params		0
+nim	TpOriginalDestinationConnectionId	cps/quic/transport_params.html#TpOriginalDestinationConnectionId	const TpOriginalDestinationConnectionId		7
+nim	TpMaxIdleTimeout	cps/quic/transport_params.html#TpMaxIdleTimeout	const TpMaxIdleTimeout		8
+nim	TpStatelessResetToken	cps/quic/transport_params.html#TpStatelessResetToken	const TpStatelessResetToken		9
+nim	TpMaxUdpPayloadSize	cps/quic/transport_params.html#TpMaxUdpPayloadSize	const TpMaxUdpPayloadSize		10
+nim	TpInitialMaxData	cps/quic/transport_params.html#TpInitialMaxData	const TpInitialMaxData		11
+nim	TpInitialMaxStreamDataBidiLocal	cps/quic/transport_params.html#TpInitialMaxStreamDataBidiLocal	const TpInitialMaxStreamDataBidiLocal		12
+nim	TpInitialMaxStreamDataBidiRemote	cps/quic/transport_params.html#TpInitialMaxStreamDataBidiRemote	const TpInitialMaxStreamDataBidiRemote		13
+nim	TpInitialMaxStreamDataUni	cps/quic/transport_params.html#TpInitialMaxStreamDataUni	const TpInitialMaxStreamDataUni		14
+nim	TpInitialMaxStreamsBidi	cps/quic/transport_params.html#TpInitialMaxStreamsBidi	const TpInitialMaxStreamsBidi		15
+nim	TpInitialMaxStreamsUni	cps/quic/transport_params.html#TpInitialMaxStreamsUni	const TpInitialMaxStreamsUni		16
+nim	TpAckDelayExponent	cps/quic/transport_params.html#TpAckDelayExponent	const TpAckDelayExponent		17
+nim	TpMaxAckDelay	cps/quic/transport_params.html#TpMaxAckDelay	const TpMaxAckDelay		18
+nim	TpDisableActiveMigration	cps/quic/transport_params.html#TpDisableActiveMigration	const TpDisableActiveMigration		19
+nim	TpPreferredAddress	cps/quic/transport_params.html#TpPreferredAddress	const TpPreferredAddress		20
+nim	TpActiveConnectionIdLimit	cps/quic/transport_params.html#TpActiveConnectionIdLimit	const TpActiveConnectionIdLimit		21
+nim	TpInitialSourceConnectionId	cps/quic/transport_params.html#TpInitialSourceConnectionId	const TpInitialSourceConnectionId		22
+nim	TpRetrySourceConnectionId	cps/quic/transport_params.html#TpRetrySourceConnectionId	const TpRetrySourceConnectionId		23
+nim	TpMaxDatagramFrameSize	cps/quic/transport_params.html#TpMaxDatagramFrameSize	const TpMaxDatagramFrameSize		24
+nim	TpGreaseQuicBit	cps/quic/transport_params.html#TpGreaseQuicBit	const TpGreaseQuicBit		25
+nim	QuicTransportParameters	cps/quic/transport_params.html#QuicTransportParameters	object QuicTransportParameters		28
+nim	defaultTransportParameters	cps/quic/transport_params.html#defaultTransportParameters	proc defaultTransportParameters(): QuicTransportParameters		50
+nim	encodeTransportParameters	cps/quic/transport_params.html#encodeTransportParameters,QuicTransportParameters	proc encodeTransportParameters(tp: QuicTransportParameters): seq[byte]		91
+nim	decodeTransportParameters	cps/quic/transport_params.html#decodeTransportParameters,openArray[byte]	proc decodeTransportParameters(data: openArray[byte]): QuicTransportParameters		126

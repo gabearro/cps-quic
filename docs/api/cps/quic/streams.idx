@@ -1,0 +1,37 @@
+nimTitle	streams	cps/quic/streams.html	module cps/quic/streams		0
+nim	qsdBidirectional	cps/quic/streams.html#qsdBidirectional	QuicStreamDirection.qsdBidirectional		6
+nim	qsdUnidirectional	cps/quic/streams.html#qsdUnidirectional	QuicStreamDirection.qsdUnidirectional		6
+nim	QuicStreamDirection	cps/quic/streams.html#QuicStreamDirection	enum QuicStreamDirection		6
+nim	qserClient	cps/quic/streams.html#qserClient	QuicStreamEndpointRole.qserClient		10
+nim	qserServer	cps/quic/streams.html#qserServer	QuicStreamEndpointRole.qserServer		10
+nim	QuicStreamEndpointRole	cps/quic/streams.html#QuicStreamEndpointRole	enum QuicStreamEndpointRole		10
+nim	qssReady	cps/quic/streams.html#qssReady	QuicSendState.qssReady		14
+nim	qssSend	cps/quic/streams.html#qssSend	QuicSendState.qssSend		14
+nim	qssDataSent	cps/quic/streams.html#qssDataSent	QuicSendState.qssDataSent		14
+nim	qssDataRecvd	cps/quic/streams.html#qssDataRecvd	QuicSendState.qssDataRecvd		14
+nim	qssResetSent	cps/quic/streams.html#qssResetSent	QuicSendState.qssResetSent		14
+nim	qssResetRecvd	cps/quic/streams.html#qssResetRecvd	QuicSendState.qssResetRecvd		14
+nim	QuicSendState	cps/quic/streams.html#QuicSendState	enum QuicSendState		14
+nim	qrsRecv	cps/quic/streams.html#qrsRecv	QuicRecvState.qrsRecv		22
+nim	qrsSizeKnown	cps/quic/streams.html#qrsSizeKnown	QuicRecvState.qrsSizeKnown		22
+nim	qrsDataRecvd	cps/quic/streams.html#qrsDataRecvd	QuicRecvState.qrsDataRecvd		22
+nim	qrsResetRecvd	cps/quic/streams.html#qrsResetRecvd	QuicRecvState.qrsResetRecvd		22
+nim	QuicRecvState	cps/quic/streams.html#QuicRecvState	enum QuicRecvState		22
+nim	QuicStream	cps/quic/streams.html#QuicStream	type QuicStream		28
+nim	isClientInitiatedStream	cps/quic/streams.html#isClientInitiatedStream,uint64	proc isClientInitiatedStream(streamId: uint64): bool		48
+nim	isBidirectionalStream	cps/quic/streams.html#isBidirectionalStream,uint64	proc isBidirectionalStream(streamId: uint64): bool		52
+nim	streamDirection	cps/quic/streams.html#streamDirection,uint64	proc streamDirection(streamId: uint64): QuicStreamDirection		56
+nim	newQuicStream	cps/quic/streams.html#newQuicStream,uint64,QuicStreamEndpointRole,uint64,uint64	proc newQuicStream(streamId: uint64; localRole: QuicStreamEndpointRole;\n              sendWindowLimit: uint64 = 256 * 1024'u64;\n              recvWindowLimit: uint64 = 256 * 1024'u64): QuicStream		60
+nim	canSend	cps/quic/streams.html#canSend,QuicStream	proc canSend(s: QuicStream): bool		90
+nim	canReceive	cps/quic/streams.html#canReceive,QuicStream	proc canReceive(s: QuicStream): bool		96
+nim	sendCreditRemaining	cps/quic/streams.html#sendCreditRemaining,QuicStream	proc sendCreditRemaining(s: QuicStream): uint64		102
+nim	recvCreditRemaining	cps/quic/streams.html#recvCreditRemaining,QuicStream	proc recvCreditRemaining(s: QuicStream): uint64		108
+nim	appendSendData	cps/quic/streams.html#appendSendData,QuicStream,openArray[byte]	proc appendSendData(s: QuicStream; data: openArray[byte])		114
+nim	nextSendChunk	cps/quic/streams.html#nextSendChunk,QuicStream,int	proc nextSendChunk(s: QuicStream; maxLen: int): tuple[offset: uint64,\n    payload: seq[byte], fin: bool]		123
+nim	markFinPlanned	cps/quic/streams.html#markFinPlanned,QuicStream	proc markFinPlanned(s: QuicStream)		149
+nim	markSendAcked	cps/quic/streams.html#markSendAcked,QuicStream,uint64	proc markSendAcked(s: QuicStream; ackedOffsetExclusive: uint64)		154
+nim	pushRecvData	cps/quic/streams.html#pushRecvData,QuicStream,uint64,openArray[byte],bool	proc pushRecvData(s: QuicStream; offset: uint64; payload: openArray[byte]; fin: bool)		161
+nim	popRecvData	cps/quic/streams.html#popRecvData,QuicStream,int	proc popRecvData(s: QuicStream; maxLen: int): seq[byte]		219
+nim	updateSendWindowLimit	cps/quic/streams.html#updateSendWindowLimit,QuicStream,uint64	proc updateSendWindowLimit(s: QuicStream; newLimit: uint64)		234
+nim	clampSendWindowLimit	cps/quic/streams.html#clampSendWindowLimit,QuicStream,uint64	proc clampSendWindowLimit(s: QuicStream; newLimit: uint64)		238
+nim	updateRecvWindowLimit	cps/quic/streams.html#updateRecvWindowLimit,QuicStream,uint64	proc updateRecvWindowLimit(s: QuicStream; newLimit: uint64)		243

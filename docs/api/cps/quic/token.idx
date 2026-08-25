@@ -1,0 +1,9 @@
+nimTitle	token	cps/quic/token.html	module cps/quic/token		0
+nim	QuicTokenNonceLen	cps/quic/token.html#QuicTokenNonceLen	const QuicTokenNonceLen		10
+nim	qtpRetry	cps/quic/token.html#qtpRetry	QuicTokenPurpose.qtpRetry		14
+nim	qtpNewToken	cps/quic/token.html#qtpNewToken	QuicTokenPurpose.qtpNewToken		14
+nim	QuicTokenPurpose	cps/quic/token.html#QuicTokenPurpose	enum QuicTokenPurpose		14
+nim	QuicTokenValidation	cps/quic/token.html#QuicTokenValidation	object QuicTokenValidation		18
+nim	issueQuicToken	cps/quic/token.html#issueQuicToken,openArray[byte],QuicTokenPurpose,string,openArray[byte],openArray[byte],int64,int64	proc issueQuicToken(secretKey: openArray[byte]; purpose: QuicTokenPurpose;\n               clientAddress: string;\n               originalDestinationConnectionId: openArray[byte];\n               retrySourceConnectionId: openArray[byte] = @[];\n               ttlSeconds: int64 = 600; nowUnix: int64 = 0): seq[byte]		70
+nim	decodeQuicToken	cps/quic/token.html#decodeQuicToken,openArray[byte],openArray[byte]	proc decodeQuicToken(secretKey: openArray[byte]; token: openArray[byte]): QuicTokenValidation		115
+nim	validateQuicToken	cps/quic/token.html#validateQuicToken,openArray[byte],openArray[byte],QuicTokenPurpose,string,openArray[byte],openArray[byte],int64	proc validateQuicToken(secretKey: openArray[byte]; token: openArray[byte];\n                  expectedPurpose: QuicTokenPurpose; clientAddress: string;\n    expectedOriginalDestinationConnectionId: openArray[byte] = @[];\n                  expectedRetrySourceConnectionId: openArray[byte] = @[];\n                  nowUnix: int64 = 0): QuicTokenValidation		169

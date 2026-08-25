@@ -1,0 +1,3 @@
+nimTitle	secure_random	cps/quic/secure_random.html	module cps/quic/secure_random		0
+nim	secureRandomFill	cps/quic/secure_random.html#secureRandomFill,openArray[byte]	proc secureRandomFill(dst: var openArray[byte])		7
+nim	secureRandomBytes	cps/quic/secure_random.html#secureRandomBytes,int	proc secureRandomBytes(n: int): seq[byte]		15

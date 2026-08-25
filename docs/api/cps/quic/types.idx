@@ -1,0 +1,42 @@
+nimTitle	types	cps/quic/types.html	module cps/quic/types		0
+nim	qelInitial	cps/quic/types.html#qelInitial	QuicEncryptionLevel.qelInitial		4
+nim	qelHandshake	cps/quic/types.html#qelHandshake	QuicEncryptionLevel.qelHandshake		4
+nim	qelApplication	cps/quic/types.html#qelApplication	QuicEncryptionLevel.qelApplication		4
+nim	QuicEncryptionLevel	cps/quic/types.html#QuicEncryptionLevel	enum QuicEncryptionLevel		4
+nim	qptVersionNegotiation	cps/quic/types.html#qptVersionNegotiation	QuicPacketType.qptVersionNegotiation		9
+nim	qptInitial	cps/quic/types.html#qptInitial	QuicPacketType.qptInitial		9
+nim	qpt0Rtt	cps/quic/types.html#qpt0Rtt	QuicPacketType.qpt0Rtt		9
+nim	qptHandshake	cps/quic/types.html#qptHandshake	QuicPacketType.qptHandshake		9
+nim	qptRetry	cps/quic/types.html#qptRetry	QuicPacketType.qptRetry		9
+nim	qptShort	cps/quic/types.html#qptShort	QuicPacketType.qptShort		9
+nim	QuicPacketType	cps/quic/types.html#QuicPacketType	enum QuicPacketType		9
+nim	qpnsInitial	cps/quic/types.html#qpnsInitial	QuicPacketNumberSpace.qpnsInitial		17
+nim	qpnsHandshake	cps/quic/types.html#qpnsHandshake	QuicPacketNumberSpace.qpnsHandshake		17
+nim	qpnsApplication	cps/quic/types.html#qpnsApplication	QuicPacketNumberSpace.qpnsApplication		17
+nim	QuicPacketNumberSpace	cps/quic/types.html#QuicPacketNumberSpace	enum QuicPacketNumberSpace		17
+nim	QuicAckRange	cps/quic/types.html#QuicAckRange	object QuicAckRange		22
+nim	qfkPadding	cps/quic/types.html#qfkPadding	QuicFrameKind.qfkPadding		26
+nim	qfkPing	cps/quic/types.html#qfkPing	QuicFrameKind.qfkPing		26
+nim	qfkAck	cps/quic/types.html#qfkAck	QuicFrameKind.qfkAck		26
+nim	qfkResetStream	cps/quic/types.html#qfkResetStream	QuicFrameKind.qfkResetStream		26
+nim	qfkStopSending	cps/quic/types.html#qfkStopSending	QuicFrameKind.qfkStopSending		26
+nim	qfkCrypto	cps/quic/types.html#qfkCrypto	QuicFrameKind.qfkCrypto		26
+nim	qfkNewToken	cps/quic/types.html#qfkNewToken	QuicFrameKind.qfkNewToken		26
+nim	qfkStream	cps/quic/types.html#qfkStream	QuicFrameKind.qfkStream		26
+nim	qfkMaxData	cps/quic/types.html#qfkMaxData	QuicFrameKind.qfkMaxData		26
+nim	qfkMaxStreamData	cps/quic/types.html#qfkMaxStreamData	QuicFrameKind.qfkMaxStreamData		26
+nim	qfkMaxStreams	cps/quic/types.html#qfkMaxStreams	QuicFrameKind.qfkMaxStreams		26
+nim	qfkDataBlocked	cps/quic/types.html#qfkDataBlocked	QuicFrameKind.qfkDataBlocked		26
+nim	qfkStreamDataBlocked	cps/quic/types.html#qfkStreamDataBlocked	QuicFrameKind.qfkStreamDataBlocked		26
+nim	qfkStreamsBlocked	cps/quic/types.html#qfkStreamsBlocked	QuicFrameKind.qfkStreamsBlocked		26
+nim	qfkNewConnectionId	cps/quic/types.html#qfkNewConnectionId	QuicFrameKind.qfkNewConnectionId		26
+nim	qfkRetireConnectionId	cps/quic/types.html#qfkRetireConnectionId	QuicFrameKind.qfkRetireConnectionId		26
+nim	qfkPathChallenge	cps/quic/types.html#qfkPathChallenge	QuicFrameKind.qfkPathChallenge		26
+nim	qfkPathResponse	cps/quic/types.html#qfkPathResponse	QuicFrameKind.qfkPathResponse		26
+nim	qfkConnectionClose	cps/quic/types.html#qfkConnectionClose	QuicFrameKind.qfkConnectionClose		26
+nim	qfkHandshakeDone	cps/quic/types.html#qfkHandshakeDone	QuicFrameKind.qfkHandshakeDone		26
+nim	qfkDatagram	cps/quic/types.html#qfkDatagram	QuicFrameKind.qfkDatagram		26
+nim	QuicFrameKind	cps/quic/types.html#QuicFrameKind	enum QuicFrameKind		26
+nim	QuicFrame	cps/quic/types.html#QuicFrame	object QuicFrame		49
+nim	QuicPacketHeader	cps/quic/types.html#QuicPacketHeader	object QuicPacketHeader		110
+nim	QuicPacket	cps/quic/types.html#QuicPacket	object QuicPacket		120

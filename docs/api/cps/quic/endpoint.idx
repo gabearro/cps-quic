@@ -1,0 +1,30 @@
+nimTitle	endpoint	cps/quic/endpoint.html	module cps/quic/endpoint		0
+nim	qv1	cps/quic/endpoint.html#qv1	QuicVersion.qv1		24
+nim	qv2	cps/quic/endpoint.html#qv2	QuicVersion.qv2		24
+nim	QuicVersion	cps/quic/endpoint.html#QuicVersion	enum QuicVersion		24
+nim	QuicCongestionControl	cps/quic/endpoint.html#QuicCongestionControl	type QuicCongestionControl		28
+nim	QuicConnectionCallback	cps/quic/endpoint.html#QuicConnectionCallback	type QuicConnectionCallback		30
+nim	QuicStreamCallback	cps/quic/endpoint.html#QuicStreamCallback	type QuicStreamCallback		31
+nim	QuicDatagramCallback	cps/quic/endpoint.html#QuicDatagramCallback	type QuicDatagramCallback		32
+nim	QuicHandshakeStateCallback	cps/quic/endpoint.html#QuicHandshakeStateCallback	type QuicHandshakeStateCallback		33
+nim	QuicConnectionClosedCallback	cps/quic/endpoint.html#QuicConnectionClosedCallback	type QuicConnectionClosedCallback		34
+nim	QuicPathValidatedCallback	cps/quic/endpoint.html#QuicPathValidatedCallback	type QuicPathValidatedCallback		35
+nim	QuicTlsKeyLogCallback	cps/quic/endpoint.html#QuicTlsKeyLogCallback	type QuicTlsKeyLogCallback		36
+nim	qerServer	cps/quic/endpoint.html#qerServer	QuicEndpointRole.qerServer		38
+nim	qerClient	cps/quic/endpoint.html#qerClient	QuicEndpointRole.qerClient		38
+nim	QuicEndpointRole	cps/quic/endpoint.html#QuicEndpointRole	enum QuicEndpointRole		38
+nim	QuicEndpointConfig	cps/quic/endpoint.html#QuicEndpointConfig	object QuicEndpointConfig		42
+nim	QuicEndpoint	cps/quic/endpoint.html#QuicEndpoint	type QuicEndpoint		71
+nim	defaultQuicEndpointConfig	cps/quic/endpoint.html#defaultQuicEndpointConfig	proc defaultQuicEndpointConfig(): QuicEndpointConfig		251
+nim	flushPendingControl	cps/quic/endpoint.html#flushPendingControl,QuicEndpoint,QuicConnection	proc flushPendingControl(ep: QuicEndpoint; conn: QuicConnection): CpsVoidFuture		2410
+nim	newQuicEndpoint	cps/quic/endpoint.html#newQuicEndpoint,QuicEndpointRole,string,int,QuicConnectionCallback,QuicStreamCallback,QuicDatagramCallback,QuicEndpointConfig,QuicHandshakeStateCallback,QuicConnectionClosedCallback,QuicPathValidatedCallback,QuicStreamCallback	proc newQuicEndpoint(role: QuicEndpointRole; bindHost: string; bindPort: int;\n                onConnection: QuicConnectionCallback = nil;\n                onStream: QuicStreamCallback = nil;\n                onDatagram: QuicDatagramCallback = nil;\n                config: QuicEndpointConfig = defaultQuicEndpointConfig();\n                onHandshakeState: QuicHandshakeStateCallback = nil;\n                onConnectionClosed: QuicConnectionClosedCallback = nil;\n                onPathValidated: QuicPathValidatedCallback = nil;\n                onStreamReadable: QuicStreamCallback = nil): QuicEndpoint		1478
+nim	newQuicServerEndpoint	cps/quic/endpoint.html#newQuicServerEndpoint,string,int,QuicConnectionCallback,QuicStreamCallback,QuicDatagramCallback,QuicEndpointConfig,QuicHandshakeStateCallback,QuicConnectionClosedCallback,QuicPathValidatedCallback,QuicStreamCallback	proc newQuicServerEndpoint(bindHost: string = "0.0.0.0"; bindPort: int = 4433;\n                      onConnection: QuicConnectionCallback = nil;\n                      onStream: QuicStreamCallback = nil;\n                      onDatagram: QuicDatagramCallback = nil;\n                      config: QuicEndpointConfig = defaultQuicEndpointConfig();\n                      onHandshakeState: QuicHandshakeStateCallback = nil;\n                      onConnectionClosed: QuicConnectionClosedCallback = nil;\n                      onPathValidated: QuicPathValidatedCallback = nil;\n                      onStreamReadable: QuicStreamCallback = nil): QuicEndpoint		1514
+nim	newQuicClientEndpoint	cps/quic/endpoint.html#newQuicClientEndpoint,string,int,QuicConnectionCallback,QuicStreamCallback,QuicDatagramCallback,QuicEndpointConfig,QuicHandshakeStateCallback,QuicConnectionClosedCallback,QuicPathValidatedCallback,QuicStreamCallback	proc newQuicClientEndpoint(bindHost: string = "0.0.0.0"; bindPort: int = 0;\n                      onConnection: QuicConnectionCallback = nil;\n                      onStream: QuicStreamCallback = nil;\n                      onDatagram: QuicDatagramCallback = nil;\n                      config: QuicEndpointConfig = defaultQuicEndpointConfig();\n                      onHandshakeState: QuicHandshakeStateCallback = nil;\n                      onConnectionClosed: QuicConnectionClosedCallback = nil;\n                      onPathValidated: QuicPathValidatedCallback = nil;\n                      onStreamReadable: QuicStreamCallback = nil): QuicEndpoint		1533
+nim	start	cps/quic/endpoint.html#start,QuicEndpoint	proc start(ep: QuicEndpoint)		1552
+nim	listen	cps/quic/endpoint.html#listen,QuicEndpoint	proc listen(ep: QuicEndpoint)		1571
+nim	shutdown	cps/quic/endpoint.html#shutdown,QuicEndpoint,bool	proc shutdown(ep: QuicEndpoint; closeSocket: bool = true)		1575
+nim	close	cps/quic/endpoint.html#close,QuicEndpoint,QuicConnection,uint64,string	proc close(ep: QuicEndpoint; conn: QuicConnection; errorCode: uint64 = 0'u64;\n      reason: string = ""): CpsVoidFuture		2410
+nim	updatePath	cps/quic/endpoint.html#updatePath,QuicEndpoint,QuicConnection,string,int	proc updatePath(ep: QuicEndpoint; conn: QuicConnection; remoteAddress: string;\n           remotePort: int): CpsVoidFuture		2410
+nim	connect	cps/quic/endpoint.html#connect,QuicEndpoint,string,int	proc connect(ep: QuicEndpoint; remoteAddress: string; remotePort: int): CpsFuture[\n    QuicConnection]		2410
+nim	sendStreamData	cps/quic/endpoint.html#sendStreamData,QuicEndpoint,QuicConnection,uint64,seq[byte],bool	proc sendStreamData(ep: QuicEndpoint; conn: QuicConnection; streamId: uint64;\n               data: seq[byte]; fin: bool = false): CpsVoidFuture		2410
+nim	sendDatagram	cps/quic/endpoint.html#sendDatagram,QuicEndpoint,QuicConnection,seq[byte]	proc sendDatagram(ep: QuicEndpoint; conn: QuicConnection; payload: seq[byte]): CpsVoidFuture		2410
