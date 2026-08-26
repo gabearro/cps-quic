@@ -1,4 +1,4 @@
-version = "1.0.1"
+version = "1.0.2"
 author = "Gabriel Arroyo"
 description = "QUIC transport implementation for the CPS Nim runtime."
 license = "MIT"
@@ -6,8 +6,8 @@ srcDir = "src"
 skipDirs = @["tests", "examples", "benchmarks", ".github"]
 
 requires "nim >= 2.0.0"
-requires "https://github.com/gabearro/cps-runtime == 1.1.0"
-requires "https://github.com/gabearro/cps-tls == 1.0.1"
+requires "https://github.com/gabearro/cps-runtime == 1.1.1"
+requires "https://github.com/gabearro/cps-tls == 1.0.2"
 
 task checkDocs, "Verify developer documentation coverage":
   exec "python3 scripts/check_dev_docs.py"
@@ -20,3 +20,10 @@ task test, "Run the project test suite":
   exec "nim c -r tests/quic/test_quic_frame_codec_full.nim"
   exec "nim c -r tests/quic/test_quic_transport_params.nim"
   exec "nim c -r tests/quic/test_quic_recovery_loss_pto.nim"
+
+task testMms, "Run QUIC under ARC, ORC, and AtomicARC":
+  for mm in ["arc", "orc", "atomicArc"]:
+    exec "nim c -r --threads:on --mm:" & mm & " tests/quic/test_quic_primitives.nim"
+    exec "nim c -r --threads:on --mm:" & mm & " tests/quic/test_quic_frame_codec_full.nim"
+    exec "nim c -r --threads:on --mm:" & mm & " tests/quic/test_quic_transport_params.nim"
+    exec "nim c -r --threads:on --mm:" & mm & " tests/quic/test_quic_recovery_loss_pto.nim"

@@ -32,7 +32,7 @@ The implementation is kept separate from HTTP on purpose. QUIC is a transport;
 ## Install
 
 ```sh
-nimble install https://github.com/gabearro/cps-quic@#v1.0.1
+nimble install https://github.com/gabearro/cps-quic@#v1.0.2
 ```
 
 ## Protocol primitives
@@ -110,7 +110,11 @@ nimble install -d -y
 nimble checkDocs
 nimble docs
 nimble test
+nimble testMms
 ```
+
+The library supports ARC, ORC, and AtomicARC. `nimble testMms` runs the
+same supported surface under all three memory managers.
 
 `nimble docs` writes the generated API reference to
 [`docs/api/theindex.html`](docs/api/theindex.html).
