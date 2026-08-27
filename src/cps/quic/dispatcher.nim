@@ -19,6 +19,8 @@ type
     running*: bool
     onDatagram*: QuicDatagramHandler
 
+const MaxQuicDatagramSendBatch* = 32
+
 proc pathKey(address: string, port: int): string {.inline.} =
   address.toLowerAscii & ":" & $port
 
@@ -83,11 +85,12 @@ proc newQuicDispatcher*(bindHost: string,
                         onDatagram: QuicDatagramHandler,
                         maxDatagramSize: int = 2048,
                         domain: Domain = AF_INET,
-                        socketBufferSize: int = 1024 * 1024): QuicDispatcher =
+                        socketBufferSize: int = 1024 * 1024,
+                        reusePort: bool = false): QuicDispatcher =
   ## Create a new QUIC dispatcher.
   let sock = newUdpSocket(domain)
   sock.setBufferSizes(socketBufferSize, socketBufferSize)
-  sock.bindAddr(bindHost, bindPort)
+  sock.bindAddr(bindHost, bindPort, reusePort = reusePort)
   QuicDispatcher(
     socket: sock,
     maxDatagramSize: maxDatagramSize,
@@ -145,3 +148,11 @@ proc trySendDatagram*(d: QuicDispatcher, data: openArray[byte], address: string,
   ## Avoid future/closure allocation for the normal writable-socket case.
   ## `false` lets the caller retain ownership and use async retry on EAGAIN.
   d.socket.trySendToAddrBytes(data, address, port)
+
+proc trySendDatagramBatch*(d: QuicDispatcher,
+                           datagrams: openArray[seq[byte]],
+                           address: string,
+                           port: int): int {.inline.} =
+  ## Send a bounded same-destination datagram prefix in one kernel operation
+  ## where supported. The return value is the number actually transmitted.
+  d.socket.trySendToAddrBatchBytes(datagrams, address, port)

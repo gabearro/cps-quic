@@ -84,7 +84,10 @@ proc newQuicStream*(streamId: uint64,
     recvWindowLimit: recvWindowLimit,
     sendBuffer: @[],
     recvBuffer: @[],
-    recvOutOfOrder: initTable[uint64, seq[byte]]()
+    # The overwhelmingly common stream is delivered in order. A default
+    # Table grows on first insertion, avoiding a backing allocation for every
+    # short-lived stream that never needs reassembly.
+    recvOutOfOrder: default(Table[uint64, seq[byte]])
   )
 
 proc canSend*(s: QuicStream): bool =

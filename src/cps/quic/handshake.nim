@@ -181,9 +181,9 @@ when defined(useBoringSSL):
   import ./packet_protection
   import ./hkdf
 
-  var handshakeContexts: Table[uint, QuicHandshakeContext]
-  var quicMethodInitialized = false
-  var quicMethod: SslQuicMethod
+  var handshakeContexts {.threadvar.}: Table[uint, QuicHandshakeContext]
+  var quicMethodInitialized {.threadvar.}: bool
+  var quicMethod {.threadvar.}: SslQuicMethod
 
   proc levelToQuic(level: SslEncryptionLevel): QuicEncryptionLevel =
     case level

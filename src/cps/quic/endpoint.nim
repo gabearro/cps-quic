@@ -1,6 +1,6 @@
 ## High-level QUIC endpoint API.
 
-import std/[tables, strutils, times, os]
+import std/[tables, strutils, times, os, atomics, sysatomics]
 import std/openssl
 import cps/runtime
 import cps/transform
@@ -62,6 +62,7 @@ type
     quicInitialMaxStreamsUni*: uint64
     maxConnections*: int
     maxStreamsPerConnection*: int
+    reusePort*: bool
     tokenSecretKey*: seq[byte]
     statelessResetSecret*: seq[byte]
     qlogSink*: QuicQlogSink
@@ -76,6 +77,7 @@ type
     dispatcher*: QuicDispatcher
     directory*: QuicConnectionDirectory
     running*: bool
+    debugEnabled: bool
     connections*: Table[string, QuicConnection]       # secondary map by peer host:port
     connectionsByCid*: Table[string, QuicConnection]  # primary map keyed by local CID hex
     statelessResetByCid*: Table[string, array[16, byte]]
@@ -114,8 +116,8 @@ when defined(useBoringSSL):
     SSL_TLSEXT_ERR_OK = 0
     SSL_TLSEXT_ERR_NOACK = 3
 
-  var quicServerAlpnWireByCtx: Table[uint, seq[byte]]
-  var quicTlsKeyLogByCtx: Table[uint, QuicTlsKeyLogCallback]
+  var quicServerAlpnWireByCtx {.threadvar.}: Table[uint, seq[byte]]
+  var quicTlsKeyLogByCtx {.threadvar.}: Table[uint, QuicTlsKeyLogCallback]
 
   type
     SslKeyLogCb = proc(ssl: openssl.SslPtr, line: cstring) {.cdecl.}
@@ -242,11 +244,40 @@ proc deriveStatelessResetToken(secret, cid: openArray[byte]): array[16, byte] =
   for i in 0 ..< 16:
     result[i] = digest[i]
 
+var
+  defaultSecretsState: Atomic[int]  # 0=uninitialized, 1=initializing, 2=ready
+  processTokenSecret: array[32, byte]
+  processResetSecret: array[32, byte]
+
+proc ensureDefaultSecrets() =
+  ## Reuseport endpoint shards must validate tokens and stateless resets issued
+  ## by their peers. Keep the raw process secrets outside Nim's managed heap,
+  ## then copy them into each shard-owned configuration.
+  if defaultSecretsState.load(moAcquire) == 2:
+    return
+  var expected = 0
+  if defaultSecretsState.compareExchange(expected, 1,
+                                          moAcquireRelease, moAcquire):
+    try:
+      secureRandomFill(processTokenSecret)
+      secureRandomFill(processResetSecret)
+      defaultSecretsState.store(2, moRelease)
+    except CatchableError:
+      defaultSecretsState.store(0, moRelease)
+      raise
+  else:
+    while defaultSecretsState.load(moAcquire) != 2:
+      cpuRelax()
+
 proc defaultTokenSecret(): seq[byte] =
-  secureRandomBytes(32)
+  ensureDefaultSecrets()
+  result = newSeq[byte](processTokenSecret.len)
+  copyMem(addr result[0], addr processTokenSecret[0], result.len)
 
 proc defaultResetSecret(): seq[byte] =
-  secureRandomBytes(32)
+  ensureDefaultSecrets()
+  result = newSeq[byte](processResetSecret.len)
+  copyMem(addr result[0], addr processResetSecret[0], result.len)
 
 proc defaultQuicEndpointConfig*(): QuicEndpointConfig =
   ## Return the default QUIC endpoint config.
@@ -273,6 +304,7 @@ proc defaultQuicEndpointConfig*(): QuicEndpointConfig =
     quicInitialMaxStreamsUni: 100'u64,
     maxConnections: 4096,
     maxStreamsPerConnection: 1024,
+    reusePort: false,
     tokenSecretKey: defaultTokenSecret(),
     statelessResetSecret: defaultResetSecret(),
     qlogSink: nil,
@@ -746,94 +778,133 @@ proc cleanupExpiredConnections(ep: QuicEndpoint) =
       discard ep.onConnectionClosed(conn, code, reason)
     ep.removeConnectionMappings(conn)
 
+proc recordDatagramSent(ep: QuicEndpoint,
+                        conn: QuicConnection,
+                        payload: seq[byte],
+                        sendHost: string,
+                        sendPort: int) {.inline.} =
+  conn.notePacketActuallySent()
+  conn.bytesSent += uint64(payload.len)
+  inc conn.datagramsSent
+  conn.noteDatagramSentOnPath(sendHost, sendPort, payload.len)
+  if ep.debugEnabled:
+    var outHdr: QuicPacketHeader
+    var outOff = 0
+    var outErr = ""
+    if tryParseHeaderWithOffset(payload, outHdr, outOff, outErr):
+      ep.emitQlog("datagram-sent type=" & $outHdr.packetType &
+        " bytes=" & $payload.len &
+        " dcidLen=" & $outHdr.dstConnId.len &
+        " scidLen=" & $outHdr.srcConnId.len &
+        " peer=" & sendHost & ":" & $sendPort)
+    else:
+      ep.emitQlog("datagram-sent bytes=" & $payload.len &
+        " peer=" & sendHost & ":" & $sendPort &
+        " parse=failed reason=" & outErr)
+  else:
+    ep.emitQlog("datagram-sent bytes=" & $payload.len & " peer=" & sendHost & ":" & $sendPort)
+
 proc flushConnectionPackets(ep: QuicEndpoint,
                             conn: QuicConnection,
                             targetAddress: string = "",
                             targetPort: int = 0): CpsVoidFuture {.cps.} =
-  let dg = conn.popOutgoingDatagrams()
-  var deferred: seq[seq[byte]] = @[]
-  var payloadIdx = 0
-  while payloadIdx < dg.len:
-    let payload = dg[payloadIdx]
-    let p = conn.pathManager.activePath()
-    let sendHost = if targetAddress.len > 0: targetAddress else: p.peerAddress
-    let sendPort = if targetPort > 0: targetPort else: p.peerPort
-    let applyCwndGating = conn.nextPendingSendIsAckEliciting()
+  if not conn.tryBeginSendFlush():
+    return
 
-    # Enforce congestion window gating before packet emission. If we cannot send
-    # the next queued packet right now, defer it and the remaining queue to keep
-    # payload/send-record ordering aligned.
-    if applyCwndGating:
-      if conn.recovery.congestionWindowAvailable() < payload.len:
-        if conn.consumePtoCwndBypassAllowance():
-          ep.emitQlog("datagram-send-cwnd-bypass reason=pto peer=" & sendHost & ":" & $sendPort &
-            " bytes=" & $payload.len)
-        else:
-          ep.emitQlog("datagram-send-deferred cwnd peer=" & sendHost & ":" & $sendPort &
+  try:
+    var blocked = false
+    while conn.outgoingDatagrams.len > 0 and not blocked:
+      let dg = conn.popOutgoingDatagrams()
+      var deferred: seq[seq[byte]] = @[]
+      var payloadIdx = 0
+      while payloadIdx < dg.len:
+        let payload = dg[payloadIdx]
+        let p = conn.pathManager.activePath()
+        let sendHost = if targetAddress.len > 0: targetAddress else: p.peerAddress
+        let sendPort = if targetPort > 0: targetPort else: p.peerPort
+        let applyCwndGating = conn.nextPendingSendIsAckEliciting()
+
+        # Enforce congestion window gating before packet emission. If we cannot
+        # send the next queued packet right now, defer it and the remaining
+        # queue to keep payload/send-record ordering aligned.
+        if applyCwndGating:
+          if conn.recovery.congestionWindowAvailable() < payload.len:
+            if conn.consumePtoCwndBypassAllowance():
+              ep.emitQlog("datagram-send-cwnd-bypass reason=pto peer=" & sendHost & ":" & $sendPort &
+                " bytes=" & $payload.len)
+            else:
+              ep.emitQlog("datagram-send-deferred cwnd peer=" & sendHost & ":" & $sendPort &
+                " bytes=" & $payload.len)
+              while payloadIdx < dg.len:
+                deferred.add dg[payloadIdx]
+                inc payloadIdx
+              break
+
+        if not conn.canSendOnPath(sendHost, sendPort, payload.len):
+          ep.emitQlog("datagram-send-blocked amplification peer=" & sendHost & ":" & $sendPort &
             " bytes=" & $payload.len)
           while payloadIdx < dg.len:
             deferred.add dg[payloadIdx]
             inc payloadIdx
           break
 
-    if not conn.canSendOnPath(sendHost, sendPort, payload.len):
-      ep.emitQlog("datagram-send-blocked amplification peer=" & sendHost & ":" & $sendPort &
-        " bytes=" & $payload.len)
-      while payloadIdx < dg.len:
-        deferred.add dg[payloadIdx]
+        # Collapse a ready same-path prefix into one sendmmsg call on Linux.
+        if conn.addressValidated and applyCwndGating and payloadIdx + 1 < dg.len:
+          let available = conn.recovery.congestionWindowAvailable()
+          var batchBytes = 0
+          var batchCount = 0
+          while batchCount < MaxQuicDatagramSendBatch and
+              payloadIdx + batchCount < dg.len:
+            let candidate = dg[payloadIdx + batchCount]
+            if not conn.pendingSendIsAckEliciting(batchCount) or
+                batchBytes + candidate.len > available or
+                conn.recovery.pacingDelayMicros(candidate.len) >= 1000 or
+                not conn.canSendOnPath(sendHost, sendPort, candidate.len):
+              break
+            batchBytes += candidate.len
+            inc batchCount
+          if batchCount > 1:
+            let sent = ep.dispatcher.trySendDatagramBatch(
+              dg.toOpenArray(payloadIdx, payloadIdx + batchCount - 1),
+              sendHost,
+              sendPort
+            )
+            if sent > 0:
+              for i in 0 ..< sent:
+                ep.recordDatagramSent(conn, dg[payloadIdx + i], sendHost, sendPort)
+              payloadIdx += sent
+              continue
+
+        if not ep.dispatcher.trySendDatagram(payload, sendHost, sendPort):
+          await ep.dispatcher.sendDatagram(payload, sendHost, sendPort)
+        ep.recordDatagramSent(conn, payload, sendHost, sendPort)
+        if applyCwndGating:
+          let pacingUs = conn.recovery.pacingDelayMicros(payload.len)
+          if pacingUs >= 1000:
+            await cpsSleep(int(pacingUs div 1000))
         inc payloadIdx
-      break
 
-    if not ep.dispatcher.trySendDatagram(payload, sendHost, sendPort):
-      await ep.dispatcher.sendDatagram(payload, sendHost, sendPort)
-    conn.notePacketActuallySent()
-    conn.bytesSent += uint64(payload.len)
-    inc conn.datagramsSent
-    conn.noteDatagramSentOnPath(sendHost, sendPort, payload.len)
-    if existsEnv("CPS_QUIC_DEBUG"):
-      var outHdr: QuicPacketHeader
-      var outOff = 0
-      var outErr = ""
-      if tryParseHeaderWithOffset(payload, outHdr, outOff, outErr):
-        ep.emitQlog("datagram-sent type=" & $outHdr.packetType &
-          " bytes=" & $payload.len &
-          " dcidLen=" & $outHdr.dstConnId.len &
-          " scidLen=" & $outHdr.srcConnId.len &
-          " peer=" & sendHost & ":" & $sendPort)
-      else:
-        ep.emitQlog("datagram-sent bytes=" & $payload.len &
-          " peer=" & sendHost & ":" & $sendPort &
-          " parse=failed reason=" & outErr)
-    else:
-      ep.emitQlog("datagram-sent bytes=" & $payload.len & " peer=" & sendHost & ":" & $sendPort)
-    if applyCwndGating:
-      let pacingUs = conn.recovery.pacingDelayMicros(payload.len)
-      if pacingUs >= 1000:
-        await cpsSleep(int(pacingUs div 1000))
-    inc payloadIdx
-
-  if deferred.len > 0:
-    # Preserve payload/send-record ordering if new datagrams were queued while
-    # we were awaiting socket I/O or pacing delay during this flush.
-    if conn.outgoingDatagrams.len == 0:
-      conn.outgoingDatagrams = deferred
-    else:
-      let existing = conn.outgoingDatagrams
-      conn.outgoingDatagrams = @[]
-      var deferredIdx = 0
-      while deferredIdx < deferred.len:
-        conn.outgoingDatagrams.add deferred[deferredIdx]
-        inc deferredIdx
-      var existingIdx = 0
-      while existingIdx < existing.len:
-        conn.outgoingDatagrams.add existing[existingIdx]
-        inc existingIdx
+      if deferred.len > 0:
+        # Preserve payload/send-record ordering if new datagrams were queued
+        # while this flusher yielded. Stop until ACK/PTO state permits progress.
+        if conn.outgoingDatagrams.len == 0:
+          conn.outgoingDatagrams = deferred
+        else:
+          let existing = conn.outgoingDatagrams
+          conn.outgoingDatagrams = deferred
+          conn.outgoingDatagrams.add existing
+        blocked = true
+  except CatchableError:
+    conn.endSendFlush()
+    raise
+  conn.endSendFlush()
 
 proc queueAckAndControl(ep: QuicEndpoint,
                         conn: QuicConnection,
                         space: QuicPacketNumberSpace,
                         targetAddress: string = "",
-                        targetPort: int = 0): CpsVoidFuture {.cps.} =
+                        targetPort: int = 0,
+                        receivedAtMicros: int64 = 0'i64): CpsVoidFuture {.cps.} =
   let typ = if space == qpnsApplication: qptShort
     elif space == qpnsHandshake: qptHandshake
     else: qptInitial
@@ -843,11 +914,14 @@ proc queueAckAndControl(ep: QuicEndpoint,
 
   let acks = conn.consumeStandaloneAcks(
     space,
-    int64(epochTime() * 1_000_000.0)
+    if receivedAtMicros > 0:
+      receivedAtMicros
+    else:
+      int64(epochTime() * 1_000_000.0)
   )
   if acks.len > 0:
     let ack = buildAckFrame(acks)
-    if existsEnv("CPS_QUIC_DEBUG"):
+    if ep.debugEnabled:
       ep.emitQlog("send-packet reason=ack type=" & $typ &
         " count=" & $acks.len)
     let ackFrames = [ack]
@@ -859,7 +933,7 @@ proc queueAckAndControl(ep: QuicEndpoint,
 
   let retransmitFrames = conn.popPendingRetransmitFrames(space)
   if retransmitFrames.len > 0:
-    if existsEnv("CPS_QUIC_DEBUG"):
+    if ep.debugEnabled:
       ep.emitQlog("send-packet reason=retransmit type=" & $typ &
         " frames=" & $retransmitFrames.len)
     let bytes = conn.encodeProtectedPacket(typ, retransmitFrames)
@@ -872,7 +946,7 @@ proc queueAckAndControl(ep: QuicEndpoint,
   var cryptoIdx = 0
   while cryptoIdx < cryptoFrames.len:
     let cf = cryptoFrames[cryptoIdx]
-    if existsEnv("CPS_QUIC_DEBUG"):
+    if ep.debugEnabled:
       ep.emitQlog("send-packet reason=crypto type=" & $typ &
         " off=" & $cf.cryptoOffset &
         " len=" & $cf.cryptoData.len)
@@ -897,7 +971,7 @@ proc queueAckAndControl(ep: QuicEndpoint,
     if sendControl.len == 0:
       discard
     else:
-      if existsEnv("CPS_QUIC_DEBUG"):
+      if ep.debugEnabled:
         var kinds: seq[string] = @[]
         for f in sendControl:
           kinds.add $f.kind
@@ -917,7 +991,7 @@ proc queueAckAndControl(ep: QuicEndpoint,
     # Reserve enough room for the short header, packet number, and AEAD tag.
     let packetFrameBudget = max(1, ep.config.quicMaxDatagramFrameSize - 48)
     for frameIdx, sf in streamFrames:
-      if existsEnv("CPS_QUIC_DEBUG"):
+      if ep.debugEnabled:
         ep.emitQlog("send-short reason=queued-stream sid=" & $sf.streamId &
           " len=" & $sf.streamData.len & " fin=" & $sf.streamFin)
       let frameBytes = streamFrameWireLen(sf)
@@ -1133,7 +1207,7 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
         await ep.handleDatagram(coalescedPacket, host, port)
       elif coalescedPacket.len > 0 and (coalescedPacket[0] and 0x80'u8) != 0'u8:
         await ep.handleDatagram(coalescedPacket, host, port)
-      elif existsEnv("CPS_QUIC_DEBUG"):
+      elif ep.debugEnabled:
         ep.emitQlog("coalesced-tail-dropped bytes=" & $coalescedPacket.len &
           " first=0x" & (if coalescedPacket.len > 0: toHex(int(coalescedPacket[0]), 2) else: "00"))
       inc packetIdx
@@ -1143,7 +1217,7 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
   var hdrOff = 0
   var parseErr = ""
   if not tryParseHeaderWithOffset(data, hdr, hdrOff, parseErr):
-    if existsEnv("CPS_QUIC_DEBUG"):
+    if ep.debugEnabled:
       var preview: seq[string] = @[]
       let limit = min(data.len, 30)
       for i in 0 ..< limit:
@@ -1159,7 +1233,7 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
   var retryTokenValidated = false
   var retryTokenOriginalDcid: seq[byte] = @[]
   var retryTokenSourceCid: seq[byte] = @[]
-  if existsEnv("CPS_QUIC_DEBUG"):
+  if ep.debugEnabled:
     ep.emitQlog("datagram-header type=" & $hdr.packetType &
       " version=" & $hdr.version &
       " dcidLen=" & $hdr.dstConnId.len &
@@ -1284,11 +1358,15 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
           ep.driveConnectionTls(conn, nowMicros = int64(epochTime() * 1_000_000.0))
         await ep.queueAckAndControl(conn, qpnsInitial, targetAddress = host, targetPort = port)
         await ep.flushConnectionPackets(conn, targetAddress = host, targetPort = port)
-      elif existsEnv("CPS_QUIC_DEBUG"):
+      elif ep.debugEnabled:
         ep.emitQlog("retry-parse-or-integrity-failed peer=" & peerKey)
     return
 
-  conn.noteDatagramReceived(data.len, peerAddress = host, peerPort = port)
+  let receivedAtMicros = int64(epochTime() * 1_000_000.0)
+  conn.noteDatagramReceived(data.len,
+    peerAddress = host,
+    peerPort = port,
+    receivedAtMicros = receivedAtMicros)
   if conn.isStatelessResetFromPeer(data):
     conn.setCloseReason(0'u64, "stateless reset")
     conn.closeConnection()
@@ -1300,7 +1378,7 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
   var packet: QuicPacket
   var decodeErr = ""
   if not tryDecodeProtectedPacket(conn, data, packet, decodeErr):
-    if existsEnv("CPS_QUIC_DEBUG"):
+    if ep.debugEnabled:
       ep.emitQlog("protected-decode-failed type=" & $hdr.packetType &
         " peer=" & peerKey & " reason=" & decodeErr)
     # Drop undecryptable short-header packets for existing path traffic.
@@ -1316,7 +1394,7 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
   let prevConnState = conn.state
   let prevValidatedCount = validatedPathCount(conn)
   let space = if hdr.packetType == qptShort: qpnsApplication else: packetTypeToSpace(hdr.packetType)
-  if existsEnv("CPS_QUIC_DEBUG"):
+  if ep.debugEnabled:
     for frameItem in packet.frames:
       if frameItem.kind == qfkCrypto:
         ep.emitQlog("frame-recv kind=crypto level=" & $encryptionLevelForSpace(space) &
@@ -1339,7 +1417,10 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
 
   var packetApplyErr = ""
   try:
-    conn.onPacketReceived(packet, peerAddress = host, peerPort = port)
+    conn.onPacketReceived(packet,
+      peerAddress = host,
+      peerPort = port,
+      receivedAtMicros = receivedAtMicros)
   except CatchableError as e:
     packetApplyErr = e.msg
 
@@ -1374,7 +1455,7 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
         let tlsBytes = conn.takeCryptoData(cryptoLevel)
         if tlsBytes.len > 0:
           let ok = provideCryptoDataToTls(ssl, cryptoLevel, tlsBytes)
-          if existsEnv("CPS_QUIC_DEBUG") and not ok:
+          if ep.debugEnabled and not ok:
             ep.emitQlog("tls-provide-crypto-failed level=" & $cryptoLevel &
               " bytes=" & $tlsBytes.len)
           if not ok:
@@ -1420,8 +1501,11 @@ proc handleDatagram(ep: QuicEndpoint, data: seq[byte], host: string, port: int):
       raise
     conn.endStreamSendBatch()
 
-  await ep.queueAckAndControl(conn, space, targetAddress = host, targetPort = port)
-  let ptoSpaces = conn.ptoExpiredSpaces(int64(epochTime() * 1_000_000.0))
+  await ep.queueAckAndControl(conn, space,
+    targetAddress = host,
+    targetPort = port,
+    receivedAtMicros = receivedAtMicros)
+  let ptoSpaces = conn.ptoExpiredSpaces(receivedAtMicros)
   for ptoSpace in ptoSpaces:
     conn.queuePtoProbe(ptoSpace)
     await ep.queueAckAndControl(conn, ptoSpace)
@@ -1496,6 +1580,7 @@ proc newQuicEndpoint*(role: QuicEndpointRole,
     dispatcher: nil,
     directory: newQuicConnectionDirectory(),
     running: false,
+    debugEnabled: existsEnv("CPS_QUIC_DEBUG"),
     connections: initTable[string, QuicConnection](),
     connectionsByCid: initTable[string, QuicConnection](),
     statelessResetByCid: initTable[string, array[16, byte]](),
@@ -1554,7 +1639,7 @@ proc start*(ep: QuicEndpoint) =
   if ep.running:
     return
   ep.running = true
-  let debugEnabled = existsEnv("CPS_QUIC_DEBUG")
+  let debugEnabled = ep.debugEnabled
   ep.dispatcher = newQuicDispatcher(
     ep.bindHost,
     ep.bindPort,
@@ -1562,7 +1647,8 @@ proc start*(ep: QuicEndpoint) =
       if debugEnabled:
         ep.emitQlog("datagram-recv bytes=" & $data.len & " peer=" & host & ":" & $port)
       handleDatagram(ep, data, host, port),
-    maxDatagramSize = max(2048, ep.config.quicMaxDatagramFrameSize + 256)
+    maxDatagramSize = max(2048, ep.config.quicMaxDatagramFrameSize + 256),
+    reusePort = ep.config.reusePort
   )
   ep.dispatcher.start()
   ep.scheduleHousekeeping()
@@ -1610,7 +1696,7 @@ proc updatePath*(ep: QuicEndpoint,
   if not conn.canEncodePacketType(qptShort):
     raise newException(ValueError, "cannot migrate path before 1-RTT keys are available")
   let candidate = conn.pathManager.beginValidation(remoteAddress, remotePort)
-  if existsEnv("CPS_QUIC_DEBUG"):
+  if ep.debugEnabled:
     ep.emitQlog("send-short reason=update-path challenge")
   let packet = conn.encodeProtectedPacket(qptShort, @[candidate.pathChallengeFrame()])
   conn.queueDatagramForSend(packet)
@@ -1696,7 +1782,7 @@ proc sendStreamData*(ep: QuicEndpoint,
       streamFin: chunk.fin,
       streamData: chunk.payload
     )
-    if existsEnv("CPS_QUIC_DEBUG"):
+    if ep.debugEnabled:
       ep.emitQlog("send-short reason=api-stream sid=" & $streamId &
         " len=" & $chunk.payload.len & " fin=" & $chunk.fin)
     var bytes: seq[byte]
@@ -1740,7 +1826,7 @@ proc sendDatagram*(ep: QuicEndpoint,
   if not conn.canEncodePacketType(qptShort):
     raise newException(ValueError, "cannot send datagram before 1-RTT keys are available")
   let dg = QuicFrame(kind: qfkDatagram, datagramData: payload)
-  if existsEnv("CPS_QUIC_DEBUG"):
+  if ep.debugEnabled:
     ep.emitQlog("send-short reason=api-datagram len=" & $payload.len)
   let packetFrames = [dg]
   let bytes = conn.encodeProtectedPacket(qptShort, packetFrames)

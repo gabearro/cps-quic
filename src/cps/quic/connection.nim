@@ -128,7 +128,9 @@ type
     pendingAcks*: array[3, seq[uint64]]
     pendingAckDeadlineMicros: array[3, int64]
     delayedAckTimerArmed*: bool
+    sendFlushActive: bool
     sentPackets*: array[3, Table[uint64, QuicSentPacket]]
+    discardedPacketNumberSpaces: array[3, bool]
     ptoDeadlineMicros*: array[3, int64]
     pendingRetransmitFrames*: array[3, seq[QuicFrame]]
     ptoProbeCwndBypassBudget: int
@@ -420,6 +422,7 @@ proc newQuicConnection*(role: QuicConnectionRole,
     pendingControlFrames: @[],
     outgoingDatagrams: @[],
     pendingSendRecords: @[],
+    sendFlushActive: false,
     incomingDatagrams: @[],
     incomingDatagramBytesQueued: 0,
     local0RttEnabled: false,
@@ -528,6 +531,7 @@ proc onRetryReceived*(conn: QuicConnection,
   conn.pendingSendRecords = retainedRecords
 
   conn.peerConnId = @retrySourceConnId
+  conn.discardedPacketNumberSpaces[i] = false
   conn.setInitialSecretConnectionId(retrySourceConnId)
   conn.activeRetryToken = @retryToken
   conn.retrySourceConnIdExpected = @retrySourceConnId
@@ -791,12 +795,18 @@ proc nextPacketNumber(conn: QuicConnection, space: QuicPacketNumberSpace): uint6
   result = conn.sendPacketNumber[i]
   conn.sendPacketNumber[i] += 1
 
-proc pushPendingAck(conn: QuicConnection, space: QuicPacketNumberSpace, pn: uint64) =
+proc pushPendingAck(conn: QuicConnection,
+                    space: QuicPacketNumberSpace,
+                    pn: uint64,
+                    receivedAtMicros: int64 = 0'i64) =
   let i = spaceIdx(space)
   conn.pendingAcks[i].add pn
   if space == qpnsApplication and conn.pendingAckDeadlineMicros[i] == 0'i64:
     let delayUs = int64(conn.localTransportParameters.maxAckDelay) * 1_000'i64
-    conn.pendingAckDeadlineMicros[i] = nowMicros() + max(1'i64, delayUs)
+    let receivedAt =
+      if receivedAtMicros > 0: receivedAtMicros
+      else: nowMicros()
+    conn.pendingAckDeadlineMicros[i] = receivedAt + max(1'i64, delayUs)
 
 proc pruneReceivedPacketHistory(conn: QuicConnection, idx: int) =
   if idx < 0 or idx > 2:
@@ -845,7 +855,7 @@ proc updatePtoDeadline(conn: QuicConnection, space: QuicPacketNumberSpace) =
     conn.ptoDeadlineMicros[i] = 0
     return
   var latestSent = 0'i64
-  for _, meta in conn.sentPackets[i]:
+  for _, meta in conn.sentPackets[i].mpairs:
     if meta.ackEliciting and meta.sentAtMicros > latestSent:
       latestSent = meta.sentAtMicros
   if latestSent <= 0:
@@ -853,9 +863,39 @@ proc updatePtoDeadline(conn: QuicConnection, space: QuicPacketNumberSpace) =
     return
   conn.ptoDeadlineMicros[i] = latestSent + conn.currentPtoMicros(space)
 
+proc discardPacketNumberSpace*(conn: QuicConnection,
+                               space: QuicPacketNumberSpace) =
+  ## Release packet protection and recovery state for a packet-number space.
+  ## Discarding obsolete handshake spaces prevents their frames, timers, and
+  ## bytes-in-flight from surviving for the lifetime of the connection.
+  if conn.isNil:
+    return
+  let i = spaceIdx(space)
+  var discardedInFlight = 0
+  for _, meta in conn.sentPackets[i].mpairs:
+    if meta.ackEliciting and meta.sentAtMicros > 0:
+      discardedInFlight += max(0, meta.payloadBytes)
+  conn.recovery.bytesInFlight = max(
+    0,
+    conn.recovery.bytesInFlight - discardedInFlight
+  )
+  conn.sentPackets[i].clear()
+  conn.receivedPacketNumbers[i].clear()
+  conn.pendingAcks[i] = @[]
+  conn.pendingAckDeadlineMicros[i] = 0
+  conn.ptoDeadlineMicros[i] = 0
+  conn.pendingRetransmitFrames[i] = @[]
+  conn.cryptoRecvFragments[i].clear()
+  conn.cryptoRecvReady[i] = @[]
+  conn.cryptoRecvBufferedBytes[i] = 0
+  conn.cryptoSendPending[i] = @[]
+  conn.levelReadKeys[i] = QuicPacketProtectionKeys()
+  conn.levelWriteKeys[i] = QuicPacketProtectionKeys()
+  conn.discardedPacketNumberSpaces[i] = true
+
 proc queueRetransmittableFrames(conn: QuicConnection,
                                 space: QuicPacketNumberSpace,
-                                frames: openArray[QuicFrame])
+                                frames: seq[QuicFrame])
 
 proc ptoExpiredSpaces*(conn: QuicConnection, nowMicros: int64): seq[QuicPacketNumberSpace] =
   ## Return the packet-number spaces whose probe timeout expired.
@@ -873,17 +913,20 @@ proc queuePtoProbe*(conn: QuicConnection, space: QuicPacketNumberSpace) =
     return
   var oldestPn = high(uint64)
   var found = false
-  for pn in conn.sentPackets[i].keys:
-    if conn.sentPackets[i][pn].ackEliciting and
-        conn.sentPackets[i][pn].retransmittableFrames.len > 0 and pn < oldestPn:
+  for pn, meta in conn.sentPackets[i].mpairs:
+    if meta.ackEliciting and meta.retransmittableFrames.len > 0 and pn < oldestPn:
       oldestPn = pn
       found = true
-  if not found:
-    return
-  conn.queueRetransmittableFrames(
-    space,
-    conn.sentPackets[i][oldestPn].retransmittableFrames
-  )
+  if found:
+    conn.queueRetransmittableFrames(
+      space,
+      conn.sentPackets[i][oldestPn].retransmittableFrames
+    )
+  else:
+    # RFC 9002 permits a PING probe when no retransmittable frame is available.
+    # Advancing recovery here is essential: returning with an expired deadline
+    # makes every received datagram and housekeeping tick retry the same PTO.
+    conn.pendingControlFrames.add QuicFrame(kind: qfkPing)
   if conn.ptoProbeCwndBypassBudget < high(int):
     inc conn.ptoProbeCwndBypassBudget
   conn.recovery.onPtoExpired()
@@ -895,6 +938,11 @@ proc nextPendingSendIsAckEliciting*(conn: QuicConnection): bool =
   if conn.pendingSendRecords.len == 0:
     return true
   conn.pendingSendRecords[0].ackEliciting
+
+proc pendingSendIsAckEliciting*(conn: QuicConnection, index: int): bool {.inline.} =
+  ## Classify a queued datagram by index for bounded transport batching.
+  index >= 0 and index < conn.pendingSendRecords.len and
+    conn.pendingSendRecords[index].ackEliciting
 
 proc consumePtoCwndBypassAllowance*(conn: QuicConnection): bool =
   ## Consume one congestion-window bypass allowance for a PTO probe.
@@ -1108,11 +1156,17 @@ proc isFrameAllowedInPacketType(kind: QuicFrameKind,
 
 proc queueRetransmittableFrames(conn: QuicConnection,
                                 space: QuicPacketNumberSpace,
-                                frames: openArray[QuicFrame]) =
+                                frames: seq[QuicFrame]) =
+  if frames.len == 0:
+    return
   let idx = spaceIdx(space)
-  # Sent-packet metadata is filtered when it is created, so appending the
-  # whole slice avoids an extra temporary QuicFrame copy for every element.
-  conn.pendingRetransmitFrames[idx].add frames
+  if conn.pendingRetransmitFrames[idx].len == 0:
+    # Frame payloads are immutable after packet construction. Share the
+    # sequence backing store with sent-packet metadata instead of allocating
+    # and copying every frame merely to queue a probe or loss retransmission.
+    conn.pendingRetransmitFrames[idx] = frames
+  else:
+    conn.pendingRetransmitFrames[idx].add frames
 
 proc collectRetransmittableFrames(frames: openArray[QuicFrame]): seq[QuicFrame] =
   for i in 0 ..< frames.len:
@@ -1128,7 +1182,8 @@ proc markAckedStreamFrames(conn: QuicConnection, frames: openArray[QuicFrame]) =
       conn.maybeRetirePeerStream(f.streamId)
 
 proc processAckFrame(conn: QuicConnection, frame: QuicFrame,
-                     ackSpace: QuicPacketNumberSpace) =
+                     ackSpace: QuicPacketNumberSpace,
+                     receivedAtMicros: int64 = 0'i64) =
   if frame.kind != qfkAck:
     return
 
@@ -1151,7 +1206,7 @@ proc processAckFrame(conn: QuicConnection, frame: QuicFrame,
   var largestAckedPn = 0'u64
   var largestAckedSentAt = 0'i64
   var haveLargest = false
-  for pn, meta in conn.sentPackets[i].pairs:
+  for pn, meta in conn.sentPackets[i].mpairs:
     if containsPacketNumber(ranges, pn):
       acked.add pn
       if not haveLargest or pn > largestAckedPn:
@@ -1164,7 +1219,9 @@ proc processAckFrame(conn: QuicConnection, frame: QuicFrame,
     conn.recovery.onPacketAcked(conn.sentPackets[i][pn].payloadBytes)
     conn.sentPackets[i].del(pn)
 
-  let nowTs = nowMicros()
+  let nowTs =
+    if receivedAtMicros > 0: receivedAtMicros
+    else: nowMicros()
   if haveLargest and largestAckedSentAt > 0:
     let latestRtt = max(1'i64, nowTs - largestAckedSentAt)
     let ackDelayExponent = int(conn.peerTransportParameters.ackDelayExponent)
@@ -1180,7 +1237,7 @@ proc processAckFrame(conn: QuicConnection, frame: QuicFrame,
   var earliestLostAckElicitingAt = int64.high
   var latestLostAckElicitingAt = 0'i64
   var latestOutstandingAckElicitingAt = 0'i64
-  for pn, meta in conn.sentPackets[i].pairs:
+  for pn, meta in conn.sentPackets[i].mpairs:
     let packetThresholdLost = pn + 3'u64 <= frame.largestAcked
     let timeThresholdLost = meta.sentAtMicros > 0 and meta.sentAtMicros <= lossTimeCutoff
     if packetThresholdLost or timeThresholdLost:
@@ -1395,7 +1452,8 @@ proc applyReceivedFrame*(conn: QuicConnection,
                          frame: QuicFrame,
                          frameSpace: QuicPacketNumberSpace = qpnsApplication,
                          peerAddress: string = "",
-                         peerPort: int = 0) =
+                         peerPort: int = 0,
+                         receivedAtMicros: int64 = 0'i64) =
   ## Apply a decoded QUIC frame to the connection state.
   proc requiresApplicationSpace(kind: QuicFrameKind): bool =
     case kind
@@ -1584,7 +1642,7 @@ proc applyReceivedFrame*(conn: QuicConnection,
     conn.handshakeState = qhsOneRtt
     conn.state = qcsActive
   of qfkAck:
-    conn.processAckFrame(frame, frameSpace)
+    conn.processAckFrame(frame, frameSpace, receivedAtMicros)
   of qfkResetStream:
     if conn.isRetiredPeerStream(frame.resetStreamId):
       return
@@ -1781,6 +1839,13 @@ proc parseFramesPayload(data: openArray[byte]): seq[QuicFrame] =
 proc readKeysForPacket(conn: QuicConnection,
                        packetType: QuicPacketType,
                        header: ptr QuicPacketHeader): ptr QuicPacketProtectionKeys =
+  let i = case packetType
+    of qptInitial: keyIdx(qelInitial)
+    of qptHandshake: keyIdx(qelHandshake)
+    of qptShort, qpt0Rtt: keyIdx(qelApplication)
+    else: keyIdx(qelInitial)
+  if conn.discardedPacketNumberSpaces[i]:
+    return addr conn.levelReadKeys[i]
   if packetType == qptInitial:
     # Initial secrets are bound to the original destination CID across the
     # whole Initial epoch (RFC 9001).
@@ -1791,16 +1856,18 @@ proc readKeysForPacket(conn: QuicConnection,
     if cid.len > 0:
       conn.initialSecretConnId = @cid
       conn.installInitialSecrets(cid)
-  let i = case packetType
-    of qptInitial: keyIdx(qelInitial)
-    of qptHandshake: keyIdx(qelHandshake)
-    of qptShort, qpt0Rtt: keyIdx(qelApplication)
-    else: keyIdx(qelInitial)
   addr conn.levelReadKeys[i]
 
 proc writeKeysForPacket(conn: QuicConnection,
                         packetType: QuicPacketType,
                         header: ptr QuicPacketHeader): ptr QuicPacketProtectionKeys =
+  let i = case packetType
+    of qptInitial: keyIdx(qelInitial)
+    of qptHandshake: keyIdx(qelHandshake)
+    of qptShort, qpt0Rtt: keyIdx(qelApplication)
+    else: keyIdx(qelInitial)
+  if conn.discardedPacketNumberSpaces[i]:
+    return addr conn.levelWriteKeys[i]
   if packetType == qptInitial:
     # Initial secrets are bound to the original destination CID across the
     # whole Initial epoch (RFC 9001).
@@ -1811,11 +1878,6 @@ proc writeKeysForPacket(conn: QuicConnection,
     if cid.len > 0:
       conn.initialSecretConnId = @cid
       conn.installInitialSecrets(cid)
-  let i = case packetType
-    of qptInitial: keyIdx(qelInitial)
-    of qptHandshake: keyIdx(qelHandshake)
-    of qptShort, qpt0Rtt: keyIdx(qelApplication)
-    else: keyIdx(qelInitial)
   addr conn.levelWriteKeys[i]
 
 proc canEncodePacketType*(conn: QuicConnection, packetType: QuicPacketType): bool =
@@ -1919,14 +1981,15 @@ proc encodeProtectedPacket*(conn: QuicConnection,
 
   let idx = spaceIdx(space)
   let ackEliciting = hasAckElicitingFrames(frames)
-  conn.sentPackets[idx][pn] = QuicSentPacket(
-    packetType: packetType,
-    pn: pn,
-    sentAtMicros: 0'i64,
-    payloadBytes: result.len,
-    ackEliciting: ackEliciting,
-    retransmittableFrames: collectRetransmittableFrames(frames)
-  )
+  if ackEliciting:
+    conn.sentPackets[idx][pn] = QuicSentPacket(
+      packetType: packetType,
+      pn: pn,
+      sentAtMicros: 0'i64,
+      payloadBytes: result.len,
+      ackEliciting: true,
+      retransmittableFrames: collectRetransmittableFrames(frames)
+    )
   conn.pendingSendRecords.add QuicPendingSendRecord(
     space: space,
     pn: pn,
@@ -2144,7 +2207,8 @@ proc isStatelessResetFromPeer*(conn: QuicConnection, datagram: openArray[byte]):
 proc onPacketReceived*(conn: QuicConnection,
                        packet: QuicPacket,
                        peerAddress: string = "",
-                       peerPort: int = 0) =
+                       peerPort: int = 0,
+                       receivedAtMicros: int64 = 0'i64) =
   ## Update recovery and connection state after receiving a packet.
   if packet.header.packetType == qptRetry or packet.header.packetType == qptVersionNegotiation:
     return
@@ -2153,6 +2217,9 @@ proc onPacketReceived*(conn: QuicConnection,
     conn.enterDraining()
     return
   let space = packetTypeToSpace(packet.header.packetType)
+  let receivedAt =
+    if receivedAtMicros > 0: receivedAtMicros
+    else: nowMicros()
   let freshPacket = conn.markPacketNumberReceived(space, packet.packetNumber)
   if not freshPacket:
     conn.emitQlog("packet-duplicate type=" & $packet.header.packetType & " pn=" & $packet.packetNumber,
@@ -2162,7 +2229,7 @@ proc onPacketReceived*(conn: QuicConnection,
   # ACK-only packets are not ack-eliciting (RFC 9000 section 13.2.1). ACKing
   # them creates an unbounded ACK-of-ACK loop and wastes one packet each way.
   if hasAckElicitingFrames(packet.frames):
-    conn.pushPendingAck(space, packet.packetNumber)
+    conn.pushPendingAck(space, packet.packetNumber, receivedAt)
   if packet.header.packetType == qptHandshake or packet.header.packetType == qptShort:
     conn.addressValidated = true
     if peerAddress.len > 0 and peerPort > 0:
@@ -2185,9 +2252,17 @@ proc onPacketReceived*(conn: QuicConnection,
       )
       conn.enterDraining()
       break
-    conn.applyReceivedFrame(f, space, peerAddress = peerAddress, peerPort = peerPort)
+    conn.applyReceivedFrame(f, space,
+      peerAddress = peerAddress,
+      peerPort = peerPort,
+      receivedAtMicros = receivedAt)
     if conn.state == qcsDraining:
       break
+  if conn.role == qcrServer and packet.header.packetType == qptHandshake and
+      conn.state != qcsDraining:
+    # RFC 9001 section 4.9.1: a server discards Initial keys after it first
+    # successfully processes a Handshake packet.
+    conn.discardPacketNumberSpace(qpnsInitial)
   conn.emitQlog("packet-received type=" & $packet.header.packetType & " pn=" & $packet.packetNumber)
 
 proc encodeUnprotectedPacket*(conn: QuicConnection,
@@ -2217,14 +2292,15 @@ proc encodeUnprotectedPacket*(conn: QuicConnection,
 
   let i = spaceIdx(space)
   let ackEliciting = hasAckElicitingFrames(frames)
-  conn.sentPackets[i][pn] = QuicSentPacket(
-    packetType: packetType,
-    pn: pn,
-    sentAtMicros: 0'i64,
-    payloadBytes: result.len,
-    ackEliciting: ackEliciting,
-    retransmittableFrames: collectRetransmittableFrames(frames)
-  )
+  if ackEliciting:
+    conn.sentPackets[i][pn] = QuicSentPacket(
+      packetType: packetType,
+      pn: pn,
+      sentAtMicros: 0'i64,
+      payloadBytes: result.len,
+      ackEliciting: true,
+      retransmittableFrames: collectRetransmittableFrames(frames)
+    )
   conn.pendingSendRecords.add QuicPendingSendRecord(
     space: space,
     pn: pn,
@@ -2267,13 +2343,15 @@ proc notePacketActuallySent*(conn: QuicConnection) =
 
   let i = spaceIdx(rec.space)
   let sentAt = nowMicros()
-  if rec.pn in conn.sentPackets[i]:
+  let tracked = rec.pn in conn.sentPackets[i]
+  if tracked:
     conn.sentPackets[i][rec.pn].sentAtMicros = sentAt
-  conn.recovery.onPacketSent(rec.payloadBytes, ackEliciting = rec.ackEliciting)
+  conn.recovery.onPacketSent(rec.payloadBytes,
+    ackEliciting = rec.ackEliciting and tracked)
   # A newly sent ack-eliciting packet is necessarily the latest outstanding
   # candidate, so avoid rescanning the entire sent-packet table per send.
   # ACK/loss processing still recomputes the deadline after removals.
-  if rec.ackEliciting:
+  if rec.ackEliciting and tracked:
     conn.ptoDeadlineMicros[i] = sentAt + conn.currentPtoMicros(rec.space)
     # RFC 9000 resets the idle timer only for the first ack-eliciting send
     # after receiving a packet. PTO retransmissions must not keep an abandoned
@@ -2281,11 +2359,30 @@ proc notePacketActuallySent*(conn: QuicConnection) =
     if not conn.ackElicitingSentSinceLastReceive:
       conn.ackElicitingSentSinceLastReceive = true
       conn.noteActivity(sentAt)
+  if conn.role == qcrClient and rec.space == qpnsHandshake:
+    # RFC 9001 section 4.9.1: a client discards Initial keys when its first
+    # Handshake packet is actually sent.
+    conn.discardPacketNumberSpace(qpnsInitial)
 
 proc popOutgoingDatagrams*(conn: QuicConnection): seq[seq[byte]] =
   ## Drain encrypted QUIC datagrams ready for transmission.
   result = conn.outgoingDatagrams
   conn.outgoingDatagrams = @[]
+
+proc tryBeginSendFlush*(conn: QuicConnection): bool {.inline.} =
+  ## Claim the connection-local send flusher without a lock.
+  ##
+  ## QUIC endpoint callbacks share one reactor thread but may interleave when a
+  ## socket send yields. Keeping one active flusher preserves the one-to-one
+  ## ordering between outgoing datagrams and their recovery records.
+  if conn.sendFlushActive:
+    return false
+  conn.sendFlushActive = true
+  true
+
+proc endSendFlush*(conn: QuicConnection) {.inline.} =
+  ## Release the connection-local send flusher.
+  conn.sendFlushActive = false
 
 proc beginStreamSendBatch*(conn: QuicConnection) {.inline.} =
   ## Defer STREAM packet construction while an application processes all
@@ -2367,10 +2464,10 @@ proc popPendingRetransmitFrames*(conn: QuicConnection,
       total
     else:
       min(total, maxFrames)
-  result = conn.pendingRetransmitFrames[i][0 ..< limit]
   if limit >= total:
-    conn.pendingRetransmitFrames[i] = @[]
+    result = move(conn.pendingRetransmitFrames[i])
   else:
+    result = conn.pendingRetransmitFrames[i][0 ..< limit]
     conn.pendingRetransmitFrames[i] = conn.pendingRetransmitFrames[i][limit .. ^1]
 
 proc popIncomingDatagrams*(conn: var QuicConnection): seq[seq[byte]] =
@@ -2418,14 +2515,15 @@ proc rotate1RttKeyPhase*(conn: QuicConnection) =
 proc noteDatagramReceived*(conn: QuicConnection,
                            datagramBytes: int,
                            peerAddress: string = "",
-                           peerPort: int = 0) =
+                           peerPort: int = 0,
+                           receivedAtMicros: int64 = 0'i64) =
   ## Record datagram received in the current protocol state.
   if datagramBytes <= 0:
     return
   conn.bytesReceived += uint64(datagramBytes)
   inc conn.datagramsReceived
   conn.ackElicitingSentSinceLastReceive = false
-  conn.noteActivity()
+  conn.noteActivity(receivedAtMicros)
   if peerAddress.len > 0 and peerPort > 0:
     conn.pathManager.noteDatagramReceived(peerAddress, peerPort, datagramBytes)
 
