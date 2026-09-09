@@ -1,5 +1,5 @@
 version = "2.0.2"
-author = "Gabriel Arroyo"
+author = "Gabriel Arrouye"
 description = "QUIC transport implementation for the CPS Nim runtime."
 license = "MIT"
 srcDir = "src"
