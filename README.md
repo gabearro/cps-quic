@@ -32,7 +32,7 @@ The implementation is kept separate from HTTP on purpose. QUIC is a transport;
 ## Install
 
 ```sh
-nimble install https://github.com/gabearro/cps-quic@2.1.0
+nimble install https://github.com/gabearro/cps-quic@2.1.4
 ```
 
 ## Protocol primitives
