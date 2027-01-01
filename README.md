@@ -25,14 +25,14 @@ The implementation is kept separate from HTTP on purpose. QUIC is a transport;
 
 ## Requirements
 
-- Nim 2.0 or newer
+- Nim 2.4.4 or newer
 - [cps-runtime](https://github.com/gabearro/cps-runtime)
 - [cps-tls](https://github.com/gabearro/cps-tls)
 
 ## Install
 
 ```sh
-nimble install https://github.com/gabearro/cps-quic@2.1.7
+nimble install https://github.com/gabearro/cps-quic@3.0.0
 ```
 
 ## Protocol primitives
